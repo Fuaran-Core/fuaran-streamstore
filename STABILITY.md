@@ -112,7 +112,11 @@ frame open, a closing before the frame holds its count, a row after it holds its
 the file and the line (counting from 1), and repairs nothing; a writer writes nothing to a damaged file.
 
 **Writing.** The rows file is opened written through and unbuffered, the batch is written in one write and flushed to
-the disk once. A write or flush that fails is cut back to the length before it and the cut flushed.
+the disk once. A write or flush that fails is cut back to the length before it and the cut flushed. The name file is
+flushed before a stream's first rows are written. The directory is never synced: an answered append survives a killed
+process, and a power loss only for a stream whose files' directory entries are already on the disk (on a disk that
+honours a flush). On Linux a power loss soon after a stream's first append can lose the whole stream, and one soon after
+a retire can bring the stream back. Windows is not measured. This is a known limit of 0.1.0 (DECISIONS.md D13).
 
 **The hold.** A process holds a stream by opening its lock file exclusively, and proves it by a second exclusive open of
 its own, which must be refused. On Windows the open shares only deletion and removes the file when it closes (a kill

@@ -71,6 +71,12 @@ type internal FileDirectory = {
 /// from its run already has, so such a journal reads as a stream. It claims the hold and retire, and declares
 /// `SurvivesRestart`. Every act on a stream takes this process's hold on it first and runs under it, one at a time;
 /// `Names` takes none. The caller's callback runs after every lock is released.
+///
+/// An answered append has been flushed to the disk, and survives the process being killed. The directory that names
+/// a stream's files is never synced (a known limit, D13): a power loss is survived only by a stream whose files'
+/// directory entries are already on the disk, on a disk that honours a flush. On Linux a power loss soon after a
+/// stream's first append can lose the whole stream, and one soon after a retire can bring it back. Windows is not
+/// measured.
 [<RequireQualifiedAccess>]
 module FileStore =
 

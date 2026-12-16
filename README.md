@@ -112,7 +112,10 @@ form.
 Every act on a stream first takes this process's hold on it, an exclusive lock file that proves itself, so another
 live process's acts on the stream are refused `Held` until the holder releases it, retires it or ends; every handle in
 one process shares the hold. A process killed holding a stream blocks no one. It claims the hold and retire, and
-declares `SurvivesRestart`. Its hold is measured on Windows and Linux; macOS is not measured.
+declares `SurvivesRestart`. An answered append survives the process ending, and a power loss for a stream whose file
+is already named on the disk, provided the disk honours a flush. The directory is not synced, so on Linux a power loss
+soon after a stream's first append can lose the whole stream, and one soon after a retire can bring it back; Windows is
+not measured. Its hold is measured on Windows and Linux; macOS is not measured.
 
 ## The binding
 

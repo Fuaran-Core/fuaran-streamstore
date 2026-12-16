@@ -437,8 +437,18 @@ lock file while this process holds the stream, and nothing else: no rows file an
 A release removes the lock file (on Windows and Linux). A retire of a stream in a directory that is not there answers
 `Ok` and makes nothing. Callbacks run after every lock is released, so a callback may act on the stream at once.
 
+**What an answered append survives, and a known limit.** The rows file is flushed to the disk before an append
+answers, and the name file before a stream's first rows are written; the directory that names them is not synced. An
+answered append therefore survives the process being killed at any point, on every system, since a kill leaves what
+the store wrote with the operating system. It survives a power loss for a stream whose files' directory entries are
+already on the disk, provided the disk and file system honour a flush. It is not promised to survive a power loss soon
+after a stream's first append: on Linux a file's contents can reach the disk while its new directory entry does not, so
+the whole stream, rows and name, can be lost. A retire is not promised either: a power loss soon after it can bring the
+stream back as it was. Neither can follow a kill. Windows is not measured. The store does no directory sync after it
+makes or removes a file; this is recorded as a known limit, not done here.
+
 **Capabilities.** It claims the hold and retire (the rows, then the name, then the hold given up), and declares
-`SurvivesRestart`: an answered append has been flushed to the disk. It claims no keyed append, checkpoints or feed: the
+`SurvivesRestart`: an answered append has been flushed to the disk, with the limit above. It claims no keyed append, checkpoints or feed: the
 journal store had none, and nothing asked for them here. The law kit passes over one handle on each directory, over two
 handles on one directory in one process, and, for the hold and durability laws, with every handle in a child process;
 the keyed, checkpoint and feed laws are skipped and named as skipped.
