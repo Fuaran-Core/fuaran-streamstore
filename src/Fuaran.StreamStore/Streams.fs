@@ -37,7 +37,8 @@ module Head =
     /// The head a stream stands at once `row` is its last.
     let ofRow (row: Row) : Head = { Seq = row.Seq; Hash = row.Hash }
 
-/// Why a store wrote nothing (DECISIONS.md D4). Every refusal leaves the stream exactly as it was.
+/// Why an append did not land, or why the store cannot say whether it did (DECISIONS.md D4). Every refusal but
+/// `Indeterminate` leaves the stream exactly as it was.
 [<RequireQualifiedAccess>]
 type AppendRefusal =
     /// The stream is not at the head the caller expected. `actual` is the head the store holds, so a caller can rebuild
@@ -52,8 +53,16 @@ type AppendRefusal =
     /// holds what the store's medium cannot represent, such as an unpaired surrogate in a store that keeps UTF-8.
     /// `detail` names what and where. A store never changes such text to keep it; it refuses, and writes nothing.
     | Unkeepable of detail: string
-    /// The store could not do the act: its storage failed or could not be reached. Nothing was written.
+    /// The store could not do the act: its storage failed or could not be reached before anything was committed.
+    /// Nothing was written, and nothing can land later: a store answers it only when no write was asked of its storage,
+    /// or the one asked was undone before it could land.
     | Unavailable of reason: string
+    /// The store cannot say whether the append landed: its storage failed once the write had been asked to commit, so
+    /// the append may be durable, or may be lost (DECISIONS.md D4). `reason` says what failed. A caller finds out
+    /// rather than guesses: it reads the stream's head; or it retries under the same key (`Keyed`), which answers
+    /// `Duplicate` with the receipt if the append landed; or it retries at the same expected head, which answers
+    /// `Stale` naming the head the append left if it landed, and lands if it did not.
+    | Indeterminate of reason: string
 
 [<RequireQualifiedAccess>]
 type Durability =

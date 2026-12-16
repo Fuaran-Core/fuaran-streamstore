@@ -39,7 +39,10 @@ type Compaction = {
     Checkpoints: int
 }
 
-/// Checkpoints, and compaction through one in a single step.
+/// Checkpoints, and compaction through one in a single step. A refused save or compaction writes nothing, and its
+/// error says why. An error from a store whose storage failed once the write had been asked to commit says instead that
+/// the store cannot say whether it was written, as `AppendRefusal.Indeterminate` does: read the stream's checkpoints,
+/// or its rows, to find out (DECISIONS.md D4).
 type Checkpoints = {
     /// Keep a checkpoint on a stream with rows (DECISIONS.md D10). Refused when the stream has never been appended
     /// (its head is `Head.empty`, so there is nothing to stand for, at 0 or anywhere), when its sequence lies above the
@@ -87,5 +90,7 @@ type Hold = {
 type Retire = {
     /// Remove the stream's rows, head, keys and checkpoints, and its rows from the feed. The stream then reads as one
     /// never appended. Whether a stream may be retired is the caller's rule. `Ok` for a stream the store does not hold.
+    /// An error removed nothing, unless it says the store cannot say whether the retire was written, as `Checkpoints`
+    /// errors do: read the stream to find out.
     Retire: string -> Reply<Result<unit, string>>
 }
