@@ -185,4 +185,29 @@ let cases: Case list = [
         |> ignore
 
         equal expect "the other store's names" (Ok []) (now (two.Names()))
+
+    case "a callback may act on the memory store again: every act of its own answers inside it"
+    <| fun expect ->
+        let store = MemoryStore.create ()
+        let s = StreamStore.streams store
+
+        let row seq = {
+            Seq = seq
+            Prev = ""
+            Hash = sprintf "h%d" seq
+            Body = "b"
+        }
+
+        let inner = ref None
+
+        s.Append "a" Head.empty [ row 1 ] (fun first ->
+            let head = ok "the first append" first
+
+            s.Append "a" head [ row 2 ] (fun second -> s.Read "a" 1 2 (fun rows -> inner.Value <- Some(second, rows))))
+
+        equal
+            expect
+            "the answers given inside the callbacks"
+            (Some(Ok { Seq = 2; Hash = "h2" }, Ok [ row 1; row 2 ]))
+            inner.Value
 ]

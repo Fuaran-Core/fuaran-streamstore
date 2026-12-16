@@ -7,16 +7,34 @@ module Fuaran.StreamStore.Tests.ReplyTests
 open Fuaran.StreamStore
 open Fuaran.StreamStore.Tests.Check
 
-/// A reply that keeps its callback for the case to answer later, as a store over a network would.
+/// A reply that the case answers later, as a store over a network would: its callback is kept until the answer comes,
+/// and an answer that comes before the reply is asked for is kept until it is.
 let private later () : Reply<int> * (int -> unit) =
-    let pending = ref None
-    let reply: Reply<int> = fun answer -> pending.Value <- Some answer
+    let callback = ref None
+    let value = ref None
+
+    let deliver () =
+        let ready =
+            lock callback (fun () ->
+                match callback.Value, value.Value with
+                | Some answer, Some v ->
+                    callback.Value <- None
+                    Some(answer, v)
+                | _ -> None)
+
+        match ready with
+        | Some(answer, v) -> answer v
+        | None -> ()
+
+    let reply: Reply<int> =
+        fun answer ->
+            lock callback (fun () -> callback.Value <- Some answer)
+            deliver ()
 
     reply,
-    fun value ->
-        match pending.Value with
-        | Some answer -> answer value
-        | None -> failwith "the reply was never asked for"
+    fun v ->
+        lock callback (fun () -> value.Value <- Some v)
+        deliver ()
 
 let cases: Case list = [
     case "a reply answered at once reaches the synchronous adapter"
@@ -31,11 +49,20 @@ let cases: Case list = [
     <| fun expect -> async {
         let reply, answer = later ()
         let got = ref None
-        Async.StartWithContinuations(Reply.toAsync reply, (fun v -> got.Value <- Some v), ignore, ignore)
+
+        let! waiting =
+            Async.StartChild(
+                async {
+                    let! v = Reply.toAsync reply
+                    got.Value <- Some v
+                    return v
+                }
+            )
+
         equal expect "before the answer" None got.Value
         answer 7
-        do! Async.Sleep 1
-        equal expect "after the answer" (Some 7) got.Value
+        let! v = waiting
+        equal expect "after the answer" 7 v
     }
 
     caseAsync "the Async adapter takes an answer given at once"

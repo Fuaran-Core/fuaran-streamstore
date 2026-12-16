@@ -15,7 +15,8 @@ type internal Attached = {
 /// A store (DECISIONS.md D2, D4): the base acts and whatever else it offers. Opaque: built by `StreamStore.create`,
 /// given capabilities by `StreamStore.withKeyed` and its siblings, and asked for one by `StreamStore.keyed` and its
 /// siblings, each of which answers an option. Nothing is learned of a store by a type test, so the same calls answer
-/// on .NET and under Fable, and a capability added later is a new pair of functions, which is additive.
+/// on .NET and under Fable, and a capability added later is a new pair of functions, which is additive. Its acts may
+/// be called from several threads at once (`Streams`, DECISIONS.md D8).
 [<Sealed>]
 type StreamStore internal (streams: Streams, attached: Attached) =
     member internal _.Streams = streams

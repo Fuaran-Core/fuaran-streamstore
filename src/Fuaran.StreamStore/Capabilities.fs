@@ -39,8 +39,9 @@ type Compaction = {
 
 /// Checkpoints, and compaction through one in a single step.
 type Checkpoints = {
-    /// Keep a checkpoint on a stream. Refused when its sequence lies above the stream's head or below 0, and when the
-    /// stream already holds a checkpoint at that sequence.
+    /// Keep a checkpoint on a stream with rows (DECISIONS.md D10). Refused when the stream has never been appended
+    /// (its head is `Head.empty`, so there is nothing to stand for, at 0 or anywhere), when its sequence lies above the
+    /// stream's head or below 0, and when the stream already holds a checkpoint at that sequence.
     Save: string -> Checkpoint -> Reply<Result<unit, string>>
     /// The stream's checkpoint with the greatest sequence at or below the one given, if any.
     Latest: string -> int -> Reply<Result<Checkpoint option, string>>

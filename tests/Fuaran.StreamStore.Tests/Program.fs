@@ -27,6 +27,7 @@ let private tests =
         for (label, cases) in Suites.shared do
             yield ofCases label cases
         yield ofCases "Package" PackageTests.cases
+        yield ofCases "Concurrency" ConcurrencyTests.cases
     ]
 
 [<EntryPoint>]

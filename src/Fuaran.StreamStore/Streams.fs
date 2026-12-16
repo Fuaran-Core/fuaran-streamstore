@@ -61,6 +61,11 @@ type Durability =
 
 /// What every store does (DECISIONS.md D2). This record is frozen at 1.0: a store grows by capabilities
 /// (`StreamStore.withKeyed` and the rest), never by a field here.
+///
+/// A store's acts, these and its capabilities', may be called from several threads at once (DECISIONS.md D8). Each
+/// act is one step: of several appends racing one head exactly one lands and every other is refused `Stale`, and a
+/// read sees the stream as one act left it, never half of one. A store calls the caller's callback once, and holds no
+/// lock of its own while it does, so a callback may act on the store again.
 type Streams = {
     /// Append every row to the stream, hung from `expected`, or none of them. The rows are numbered from
     /// `expected.Seq + 1`. Answers the new head; an empty list at the head answers the head and writes nothing.

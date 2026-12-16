@@ -258,6 +258,47 @@ module internal Act =
         return ok (sprintf "the release of %s" stream) result
     }
 
+/// Acts started together, for the laws about acts that race (DECISIONS.md D9). The same code on both hosts: on .NET,
+/// `Async.Parallel` starts each act on a thread-pool thread, and each waits until every act has arrived or until a
+/// moment the first to arrive set, whichever comes first, so the acts that are running leave together on real
+/// threads even when there are fewer threads than acts; under Fable there is one thread, each act waits out that
+/// moment alone, and the acts interleave wherever a store's reply waits.
+module internal Race =
+
+    /// How long, in ticks of 100 nanoseconds, the acts wait for one another after the first arrives: 2 ms.
+    let private window = 20000L
+
+    /// Run `acts` together, answering each one's result in order.
+    let together (acts: (unit -> Async<'a>) list) : Async<'a list> =
+        let n = List.length acts
+        let arrived = ref 0
+        let deadline = ref 0L
+
+        let arrive () =
+            lock arrived (fun () ->
+                if arrived.Value = 0 then
+                    deadline.Value <- System.DateTime.UtcNow.Ticks + window
+
+                arrived.Value <- arrived.Value + 1
+                deadline.Value)
+
+        let allHere () =
+            lock arrived (fun () -> arrived.Value >= n)
+
+        let wait (until: int64) =
+            while not (allHere ()) && System.DateTime.UtcNow.Ticks < until do
+                ()
+
+        let racer (act: unit -> Async<'a>) = async {
+            wait (arrive ())
+            return! act ()
+        }
+
+        async {
+            let! results = acts |> List.map racer |> Async.Parallel
+            return List.ofArray results
+        }
+
 /// Rows for a law to append: numbered from a head, each linked to the one before it, with hashes no store checks.
 module internal Rows =
 

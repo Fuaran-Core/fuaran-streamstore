@@ -54,12 +54,13 @@ let private handle (flaw: HoldFlaw) (backing: Backing) : StreamStore * (unit -> 
 
     /// The handle holding `stream` against this one, or `None` once this one holds it.
     let rival (stream: string) : int option =
-        match backing.Holders.TryGetValue(keyOf stream) with
-        | true, holder when holder <> me && flaw <> NoRefusal -> Some holder
-        | true, _ -> None
-        | _ ->
-            backing.Holders[keyOf stream] <- me
-            None
+        lock backing.Holders (fun () ->
+            match backing.Holders.TryGetValue(keyOf stream) with
+            | true, holder when holder <> me && flaw <> NoRefusal -> Some holder
+            | true, _ -> None
+            | _ ->
+                backing.Holders[keyOf stream] <- me
+                None)
 
     let guarded (stream: string) (refused: string -> 'a) (act: Reply<'a>) : Reply<'a> =
         fun answer ->
@@ -79,17 +80,20 @@ let private handle (flaw: HoldFlaw) (backing: Backing) : StreamStore * (unit -> 
 
     let release (stream: string) : Reply<Result<unit, string>> =
         fun answer ->
-            match backing.Holders.TryGetValue(keyOf stream) with
-            | true, holder when holder = me && flaw <> ReleaseKeeps -> backing.Holders.Remove(keyOf stream) |> ignore
-            | _ -> ()
+            lock backing.Holders (fun () ->
+                match backing.Holders.TryGetValue(keyOf stream) with
+                | true, holder when holder = me && flaw <> ReleaseKeeps ->
+                    backing.Holders.Remove(keyOf stream) |> ignore
+                | _ -> ())
 
             answer (Ok())
 
     let abandon () =
         if flaw <> AbandonKeeps then
-            for key in List.ofSeq backing.Holders.Keys do
-                if backing.Holders[key] = me then
-                    backing.Holders.Remove key |> ignore
+            lock backing.Holders (fun () ->
+                for key in List.ofSeq backing.Holders.Keys do
+                    if backing.Holders[key] = me then
+                        backing.Holders.Remove key |> ignore)
 
     StreamStore.create streams |> StreamStore.withHold { Release = release }, abandon
 
@@ -230,6 +234,92 @@ let private feedOver (f: FeedEntry list -> FeedEntry list) (store: StreamStore) 
                 )
     }
 
+/// A store whose guards are checked apart from the writes they guard: the head, and a keyed append's key, are read
+/// when the act is asked for, and the rows written afterwards without a second look. With `waits`, it answers later
+/// and writes after the wait, so racing acts all pass the check on either host; without, it answers at once with no
+/// lock, as a store does that forgets its acts may be called from several threads at once, and only real threads find
+/// it out.
+let checkThenWrite (waits: bool) () : StreamStore =
+    let held = ref Map.empty<string, Row list>
+    let keys = ref Map.empty<string * string, Head>
+
+    let rowsOf (stream: string) =
+        Map.tryFind stream held.Value |> Option.defaultValue []
+
+    let headOf (stream: string) =
+        rowsOf stream
+        |> List.tryLast
+        |> Option.map Head.ofRow
+        |> Option.defaultValue Head.empty
+
+    /// Write after the wait, or at once.
+    let afterwards (write: unit -> 'a) : Reply<'a> =
+        if waits then
+            fun answer ->
+                Async.StartWithContinuations(
+                    async {
+                        do! Async.Sleep 1
+                        return write ()
+                    },
+                    answer,
+                    raise,
+                    raise
+                )
+        else
+            fun answer -> answer (write ())
+
+    let write (stream: string) (expected: Head) (rows: Row list) () =
+        held.Value <- Map.add stream (rowsOf stream @ rows) held.Value
+        rows |> List.tryLast |> Option.map Head.ofRow |> Option.defaultValue expected
+
+    let append (stream: string) (expected: Head) (rows: Row list) : Reply<Result<Head, AppendRefusal>> =
+        fun answer ->
+            let actual = headOf stream
+
+            if actual <> expected then
+                answer (Error(AppendRefusal.Stale(expected, actual)))
+            else
+                afterwards (write stream expected rows >> Ok) answer
+
+    StreamStore.create {
+        Append = append
+        Read =
+            fun stream from upTo ->
+                fun answer -> answer (Ok(rowsOf stream |> List.filter (fun r -> r.Seq >= from && r.Seq <= upTo)))
+        Head = fun stream -> fun answer -> answer (Ok(headOf stream))
+        Names =
+            fun () ->
+                fun answer ->
+                    answer (
+                        Ok(
+                            held.Value
+                            |> Map.toList
+                            |> List.map fst
+                            |> List.sortWith (fun a b -> System.String.CompareOrdinal(a, b))
+                        )
+                    )
+        Durability = Durability.Volatile
+    }
+    |> StreamStore.withKeyed {
+        Append =
+            fun stream key expected rows ->
+                fun answer ->
+                    match Map.tryFind (stream, key) keys.Value with
+                    | Some receipt -> answer (Ok(KeyedOutcome.Duplicate receipt))
+                    | None ->
+                        let actual = headOf stream
+
+                        if actual <> expected then
+                            answer (Error(AppendRefusal.Stale(expected, actual)))
+                        else
+                            afterwards
+                                (fun () ->
+                                    let receipt = write stream expected rows ()
+                                    keys.Value <- Map.add (stream, key) receipt keys.Value
+                                    Ok(KeyedOutcome.Appended receipt))
+                                answer
+    }
+
 /// The broken stores, each with the law it must fail. Every law of the kit is named here at least once.
 let broken: (string * Subject) list =
     let memory (name: string) (fresh: unit -> StreamStore) = Subject.ofFresh name fresh
@@ -319,6 +409,12 @@ let broken: (string * Subject) list =
                 s with
                     Names = fun () -> s.Names() |> Reply.map (Result.map List.rev)
             }))
+
+        "of several appends racing one head, exactly one lands, and every other answers Stale naming the winner's head",
+        memory "the head is checked before a wait and the rows written after it" (checkThenWrite true)
+
+        "keyed appends racing under one key write once, and every one answers the same receipt",
+        memory "the key is checked before a wait and the rows written after it" (checkThenWrite true)
 
         "a refused append leaves no stream behind",
         memory

@@ -89,11 +89,17 @@ module internal MemoryModel =
                     lane'.Head
                 )
 
+    /// The rows between two places, found place by place: a stream's rows are every place from the lowest it still
+    /// holds to its head, so the work is bounded by the range asked, never by the stream's length.
     let read (m: Memory) (stream: string) (from: int) (upTo: int) : Row list =
-        (lane m stream).Rows
-        |> Map.toList
-        |> List.filter (fun (seq, _) -> seq >= from && seq <= upTo)
-        |> List.map snd
+        let l = lane m stream
+
+        if Map.isEmpty l.Rows then
+            []
+        else
+            let lowest = max from (fst (Map.minKeyValue l.Rows))
+            let highest = min upTo l.Head.Seq
+            [ for seq in lowest..highest -> Map.find seq l.Rows ]
 
     let names (m: Memory) : string list =
         m.Lanes
@@ -132,7 +138,9 @@ module internal MemoryModel =
     let save (m: Memory) (stream: string) (checkpoint: Checkpoint) : Result<Memory, string> =
         let l = lane m stream
 
-        if checkpoint.Seq < 0 || checkpoint.Seq > l.Head.Seq then
+        if l.Head = Head.empty then
+            Error "the stream has never been appended: there is nothing for a checkpoint to stand for"
+        elif checkpoint.Seq < 0 || checkpoint.Seq > l.Head.Seq then
             Error(sprintf "a checkpoint at %d lies outside the stream, whose head is at %d" checkpoint.Seq l.Head.Seq)
         elif Map.containsKey checkpoint.Seq l.Checkpoints then
             Error(sprintf "the stream already holds a checkpoint at %d" checkpoint.Seq)
@@ -195,19 +203,29 @@ module internal MemoryModel =
                 }
             )
 
+    /// Up to `count` entries after a position, found position by position from the first one held: the work is the
+    /// entries answered plus the positions a compaction or a retire removed between them, never the feed's length
+    /// (DECISIONS.md D8).
     let feed (m: Memory) (after: int64) (count: int) : FeedEntry list =
-        if count <= 0 then
+        if count <= 0 || after >= m.Last || Map.isEmpty m.Feed then
             []
         else
-            m.Feed
-            |> Map.toList
-            |> List.filter (fun (position, _) -> position > after)
-            |> List.truncate count
-            |> List.map (fun (position, (stream, seq)) -> {
-                Position = position
-                Stream = stream
-                Row = (lane m stream).Rows |> Map.find seq
-            })
+            let rec gather (position: int64) (left: int) (acc: FeedEntry list) =
+                if left = 0 || position > m.Last then
+                    List.rev acc
+                else
+                    match Map.tryFind position m.Feed with
+                    | Some(stream, seq) ->
+                        let entry = {
+                            Position = position
+                            Stream = stream
+                            Row = (lane m stream).Rows |> Map.find seq
+                        }
+
+                        gather (position + 1L) (left - 1) (entry :: acc)
+                    | None -> gather (position + 1L) left acc
+
+            gather (max (after + 1L) (fst (Map.minKeyValue m.Feed))) count []
 
     let retire (m: Memory) (stream: string) : Memory =
         let l = lane m stream
@@ -218,29 +236,38 @@ module internal MemoryModel =
                 Feed = l.Positions |> Map.fold (fun feed _ position -> Map.remove position feed) m.Feed
         }
 
-/// The memory store (DECISIONS.md D8): the pure model held in one cell, on both hosts. It answers every act before the
-/// act returns, declares `Volatile`, and claims keyed append, checkpoints, the feed and retire. A hold has no meaning
-/// for a store no other process can reach, so it claims none.
+/// The memory store (DECISIONS.md D8): the pure model held in one cell, on both hosts. Its acts may be called from
+/// several threads at once: each step from one state to the next is taken under one lock, and each read takes one
+/// state under it, so a step is atomic and a read sees one state; the caller's callback is called after the lock is
+/// released, so a callback that acts on the store again, or waits on another thread's act, holds no one up. It answers
+/// every act before the act returns, declares `Volatile`, and claims keyed append, checkpoints, the feed and retire. A
+/// hold has no meaning for a store no other process can reach, so it claims none.
 [<RequireQualifiedAccess>]
 module MemoryStore =
 
     /// A new, empty memory store.
     let create () : StreamStore =
+        // The cell is also the lock. Under Fable, with one thread, `lock` runs its body.
         let state = ref MemoryModel.empty
 
-        /// A reply that reads the state when it is asked for.
+        /// A reply that reads one state when it is asked for: the state is taken under the lock, and read, and
+        /// answered, outside it.
         let reading (f: Memory -> 'a) : Reply<Result<'a, string>> =
-            fun answer -> answer (Ok(f state.Value))
+            fun answer ->
+                let m = lock state (fun () -> state.Value)
+                answer (Ok(f m))
 
-        /// A reply that takes a step when it is asked for: a refusal leaves the state as it was.
+        /// A reply that takes a step when it is asked for, under the lock, and answers outside it: a refusal leaves
+        /// the state as it was.
         let stepping (f: Memory -> Result<Memory * 'a, 'e>) : Reply<Result<'a, 'e>> =
             fun answer ->
                 let result =
-                    match f state.Value with
-                    | Ok(next, value) ->
-                        state.Value <- next
-                        Ok value
-                    | Error e -> Error e
+                    lock state (fun () ->
+                        match f state.Value with
+                        | Ok(next, value) ->
+                            state.Value <- next
+                            Ok value
+                        | Error e -> Error e)
 
                 answer result
 

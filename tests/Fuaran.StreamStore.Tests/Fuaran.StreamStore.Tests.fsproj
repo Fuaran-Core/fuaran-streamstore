@@ -20,6 +20,7 @@
     <Compile Include="Shared/KitTests.fs" />
     <Compile Include="Shared/Suites.fs" />
     <Compile Include="PackageTests.fs" />
+    <Compile Include="ConcurrencyTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>

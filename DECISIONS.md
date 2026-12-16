@@ -117,6 +117,20 @@ and its arguments, answering at once. It is the same code on both hosts. It clai
 `Retire`, declares itself `Volatile`, and claims no `Hold`: one process holds a memory store, so a hold would have
 nothing to refuse. Two memory stores share nothing. It passes every law it claims, on both hosts.
 
+**A store's acts may be called from several threads at once**, and the port says so on `Streams`. Every store owes
+it, not only this one: of several appends racing one head exactly one lands, a keyed append under one key writes
+once, and a read sees one state. The memory store takes each step from one state to the next under one lock, the cell
+itself, and each read takes its state under it and reads it outside. Under Fable, with one thread, `lock` runs its
+body, so the source is the same on both hosts. The caller's callback is called after the lock is released, never
+under it: a callback that acts on the store again, or waits on another thread's act, must not deadlock or hold others
+up. A shared case acts again from inside a callback; a .NET case waits inside one for another thread's append.
+
+**The cost of a read is bounded by what it asks.** A stream holds every place from the lowest a compaction left up to
+its head, so `Read` finds its rows place by place, at a cost of the range asked. The feed finds its entries position by
+position, starting at the first position it still holds. A page therefore costs the entries it answers plus the
+positions a compaction or a retire removed between them, each of which a pass through the feed crosses once. It never
+costs the length of the feed.
+
 ## D9 — The law kit is plain functions, and a law can fail
 
 `Fuaran.StreamStore.Testing` is a list of laws, `Laws.all`, each a name, the capabilities it needs, and a check from a
@@ -125,6 +139,15 @@ it, and end a process without releasing) to an `Async<Verdict>`. A store runs it
 from any test framework on either host; the kit references no test framework. A law needing a capability the store does
 not claim is `Skipped`, named in the report, and never counted as a pass; `Report.ran`, `.skipped` and `.failed` say
 which. A law that raises is `Failed`, with what it had found before it stopped.
+
+Two laws race acts (D8): several appends on one head, and several keyed appends under one key, 64 rounds of four.
+They release the acts together through one helper, the same code on both hosts. On .NET `Async.Parallel` starts each
+act on a thread-pool thread. Each act waits until all have arrived, or until a moment two milliseconds after the first
+arrived, so the acts that are running leave together even on a machine with fewer threads than acts. Under Fable each
+act waits out the moment alone, and the acts interleave wherever a store's reply waits. A memory store with no lock
+fails both laws in most rounds of every run on .NET, and a .NET case holds that. A store that checks its guard before
+a wait and writes after it fails them on both hosts, and those are their broken stores. A store without `Keyed` skips
+the second law.
 
 The laws are `Async` because a store may answer later (D5): a kit that read answers at once could not hold such a
 store.
@@ -135,7 +158,9 @@ and each fails the law named against it; a case fails when a law has no broken s
 ## D10 — Checkpoints, compaction, the feed, the hold and retire
 
 - **Checkpoints** carry the place, the hash of the row they stand at, and a body (the state as of that row). One may be
-  saved at any place from 0 to the head of a stream with rows, once; `Latest` answers the highest at or below a place.
+  saved at any place from 0 to the head of a stream that has been appended, once; `Latest` answers the highest at
+  or below a place. On a stream never appended a checkpoint is refused, at 0 as anywhere: there is nothing for it to
+  stand for, and the stream is in no list of names. A law holds it.
 - **Compaction** needs a checkpoint at its place, and removes the rows at or below it and the checkpoints below it, in
   one step, keeping the head and the stream's name. Compaction with no checkpoint there is refused, because rows
   removed without one could not be rebuilt.

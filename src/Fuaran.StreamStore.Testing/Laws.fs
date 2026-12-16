@@ -385,6 +385,12 @@ module Laws =
                 e.That("a checkpoint at 0, before any row, is kept", Result.isOk zero)
                 let! beyond = Act.trySave store "beta" (at 1)
                 e.That("a checkpoint of a stream never appended is refused", Result.isError beyond)
+                let! none = Act.trySave store "beta" { at 0 with Hash = "" }
+                e.That("a checkpoint at 0 of a stream never appended is refused", Result.isError none)
+                let! listed = Act.checkpoints store "beta"
+                e.Equal("the checkpoints of a stream never appended", [], listed)
+                let! names = Act.names store
+                e.Equal("the names", [ "alpha" ], names)
                 let! all = Act.checkpoints store "alpha"
                 e.Equal("the checkpoints", [ { at 0 with Hash = "" }; at 2 ], all)
             })
@@ -833,6 +839,130 @@ module Laws =
                         e.Equal("the next append", Rows.headAfter ha next, after)
                     }))
 
+    // ---------------------------------------------------------------------------------------------------------------
+    //  Acts that race. A store's acts may be called from several threads at once (DECISIONS.md D8); these laws release
+    //  several acts on one head together, round after round, enough rounds that a store whose guard is not one step
+    //  with its write fails on .NET each time they run.
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// How many rounds a racing law runs, and how many acts race in each.
+    let private rounds, racers = 64, 4
+
+    /// The head a round races at: empty in odd rounds, one row in even ones.
+    let private startOf (store: StreamStore) (stream: string) (round: int) : Async<Row list * Head> = async {
+        if round % 2 = 0 then
+            let rows = Rows.count Head.empty "s" 1
+            let! head = Act.append store stream Head.empty rows
+            return rows, head
+        else
+            return [], Head.empty
+    }
+
+    /// Record the rounds that failed: how many, and what the first of them found.
+    let private rounding (e: Expect) (failures: string list) =
+        match List.rev failures with
+        | [] -> ()
+        | first :: _ as all -> e.That(sprintf "%d of %d rounds failed; the first: %s" all.Length rounds first, false)
+
+    let racingAppends =
+        simple
+            "of several appends racing one head, exactly one lands, and every other answers Stale naming the winner's head"
+            [ Capability.Base ]
+            (fun e store -> async {
+                let failures = ref []
+
+                for round in 1..rounds do
+                    let stream = sprintf "race-%d" round
+                    let! before, start = startOf store stream round
+                    let offers = List.init racers (fun i -> Rows.count start (sprintf "r%d" i) 2)
+
+                    let! answers =
+                        offers
+                        |> List.map (fun rows () -> Act.tryAppend store stream start rows)
+                        |> Race.together
+
+                    let! held = Act.all store stream
+
+                    let winners =
+                        List.zip offers answers
+                        |> List.choose (fun (rows, answer) ->
+                            match answer with
+                            | Ok head -> Some(rows, head)
+                            | Error _ -> None)
+
+                    let problem =
+                        match winners with
+                        | [ rows, head ] ->
+                            let stale = Error(AppendRefusal.Stale(start, head))
+
+                            if head <> Rows.headAfter start rows then
+                                Some(sprintf "round %d: the winner answered %A" round head)
+                            elif answers |> List.exists (fun a -> Result.isError a && a <> stale) then
+                                Some(
+                                    sprintf "round %d: a losing append answered other than %A: %A" round stale answers
+                                )
+                            elif held <> before @ rows then
+                                Some(sprintf "round %d: the stream holds %A" round held)
+                            else
+                                None
+                        | _ ->
+                            Some(
+                                sprintf "round %d: %d of %d racing appends landed, not one" round winners.Length racers
+                            )
+
+                    match problem with
+                    | Some p -> failures.Value <- p :: failures.Value
+                    | None -> ()
+
+                rounding e failures.Value
+            })
+
+    let racingKeys =
+        simple
+            "keyed appends racing under one key write once, and every one answers the same receipt"
+            [ Capability.Keyed ]
+            (fun e store -> async {
+                let failures = ref []
+
+                for round in 1..rounds do
+                    let stream = sprintf "race-%d" round
+                    let! before, start = startOf store stream round
+                    let rows = Rows.count start "k" 2
+                    let receipt = Rows.headAfter start rows
+
+                    let! answers =
+                        List.init racers (fun _ () -> Act.keyed store stream "the key" start rows)
+                        |> Race.together
+
+                    let! held = Act.all store stream
+
+                    let appended =
+                        answers
+                        |> List.filter (fun a -> a = Ok(KeyedOutcome.Appended receipt))
+                        |> List.length
+
+                    let duplicates =
+                        answers
+                        |> List.filter (fun a -> a = Ok(KeyedOutcome.Duplicate receipt))
+                        |> List.length
+
+                    if appended <> 1 || duplicates <> racers - 1 then
+                        failures.Value <-
+                            sprintf
+                                "round %d: %d appended and %d duplicates of %A, not 1 and %d: %A"
+                                round
+                                appended
+                                duplicates
+                                receipt
+                                (racers - 1)
+                                answers
+                            :: failures.Value
+                    elif held <> before @ rows then
+                        failures.Value <- sprintf "round %d: the stream holds %A" round held :: failures.Value
+
+                rounding e failures.Value
+            })
+
     /// Every law, base acts first.
     let all: Law list = [
         emptyStream
@@ -845,11 +975,13 @@ module Laws =
         refusedLeavesNoStream
         anyText
         linksUnchecked
+        racingAppends
         keyedOnce
         keyedRefusedRecordsNoKey
         keysPerStream
         keysOutliveCompaction
         keysLeaveWithRetire
+        racingKeys
         checkpointsFound
         checkpointsRefused
         compactionInOneStep

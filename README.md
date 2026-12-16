@@ -41,6 +41,9 @@ once (the memory store) and a store that answers later (one behind a network) lo
 
 The store checks no hash. The links are carried, not verified: checking them is the binding's job.
 
+A store's acts may be called from several threads at once. Each act is one step, and a store calls a callback
+without holding a lock of its own, so a callback may act on the store again.
+
 ## Capabilities
 
 What a store can do beyond the base acts is attached to it, and a caller asks for it:
