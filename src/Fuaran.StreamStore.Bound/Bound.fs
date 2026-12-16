@@ -45,10 +45,11 @@ type Binding<'R> = {
     Load: LoadVerification
 }
 
-/// Why `Bound.append` wrote nothing.
+/// Why `Bound.append` did not land: it wrote nothing, unless the store answered `AppendRefusal.Indeterminate`, when the
+/// store cannot say whether the rows landed (DECISIONS.md D4).
 [<RequireQualifiedAccess>]
 type BoundRefusal =
-    /// The store refused the rows.
+    /// The store refused the rows, or cannot say whether they landed (`AppendRefusal.Indeterminate`).
     | Store of AppendRefusal
     /// The run does not chain from the expected head: Core's walker's first break, indexed within the run.
     | Broken of ChainBreak
