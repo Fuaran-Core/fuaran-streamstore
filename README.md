@@ -11,10 +11,11 @@ Apache-2.0. See `LICENSE` and `NOTICE`. Version 0.1.0 is a draft: see `STABILITY
 |---|---|---|
 | `Fuaran.StreamStore` | The port: `Row`, `Head`, `Streams`, the capabilities, the opaque `StreamStore`, `Reply`, and `MemoryStore` | FSharp.Core |
 | `Fuaran.StreamStore.Bound` | The binding: a chained record kind over a store, with the chain checked on append and on read | FSharp.Core, Fuaran.StreamStore, Fuaran.Core.OpStream |
+| `Fuaran.StreamStore.Sqlite` | The SQLite store: every stream in one database file, durable across a restart, safe across processes. .NET only | FSharp.Core, Fuaran.StreamStore, Microsoft.Data.Sqlite |
 | `Fuaran.StreamStore.Testing` | The law kit: every promise of the port, as plain functions any store's own test project can run | FSharp.Core, Fuaran.StreamStore |
 
-All three run on .NET and under Fable: each package ships its sources under `fable/`, and no source answers
-differently on the two hosts.
+The port, the binding and the law kit run on .NET and under Fable: each ships its sources under `fable/`, and no source
+answers differently on the two hosts. The SQLite store runs on .NET only and ships none.
 
 ## The port
 
@@ -64,6 +65,27 @@ match StreamStore.checkpoints store with
 
 The memory store claims `Keyed`, `Checkpoints`, `Feed` and `Retire`, and declares itself `Volatile`.
 
+## The SQLite store
+
+```fsharp
+open Fuaran.StreamStore
+
+match SqliteStore.create "Data Source=streams.db" with
+| Ok store -> (StreamStore.streams store).Head "orders" (printfn "%A")
+| Error SqliteRefusal.LayoutOne -> printfn "this database holds layout 1: migrate it first"
+| Error refusal -> printfn "not opened: %A" refusal
+```
+
+One database file holds every stream, under layout 2, which its `stream_meta` table names; a database holding another
+layout is refused by name and left unwritten. Each append compares the head and writes its rows in one immediate
+transaction, so of several writers on one head, in one process or many, exactly one lands and the others are told the
+head it left. A writer that waits out the busy timeout (`SqliteSettings`, five seconds by default) is refused
+`Unavailable`, with nothing written. The feed's positions are assigned in commit order and never reused. The database
+is in write-ahead-log mode with `synchronous = FULL`: an answered append survives the process ending and, on a disk that
+honours a flush, a power loss. Text SQLite cannot keep exactly (an unpaired surrogate) is refused as `Unkeepable`. It
+claims keyed append, checkpoints, the feed and retire, and declares `SurvivesRestart`. `SqliteConnections` opens a
+connection the way the store does, for a host's own tables beside it.
+
 ## The binding
 
 `Fuaran.StreamStore.Bound` puts a chained record kind on a store. `Bound.ofStream` binds an op stream of
@@ -92,5 +114,5 @@ store declares it survives a restart.
 ## Building
 
 `pwsh ./run.ps1` runs the whole gate: tool restore, the publication-boundary sweep, Fantomas, the build, the packages
-and the suite on .NET, and the suite under Fable. It needs PowerShell 7, the .NET SDK `global.json` pins, and Node 22
+and the suites on .NET, and the shared suite under Fable. It needs PowerShell 7, the .NET SDK `global.json` pins, and Node 22
 or later. Restores come from nuget.org.

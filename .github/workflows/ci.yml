@@ -1,7 +1,8 @@
 name: CI
 
 # The gate on every push to main and every pull request, on Linux and Windows: run.ps1, the same command a contributor
-# runs locally. It publishes nothing.
+# runs locally. It publishes nothing. Both runners restore the SQLite store's native engine from nuget.org and run its
+# suite, child processes included, so the native assets are shown loading on each.
 
 on:
   push:

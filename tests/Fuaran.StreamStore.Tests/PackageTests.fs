@@ -44,6 +44,14 @@ let private coreVersion () =
     |> Seq.map _.Value.Trim()
     |> Seq.head
 
+/// The Microsoft.Data.Sqlite version `Directory.Packages.props` pins.
+let private sqliteVersion () =
+    XDocument
+        .Load(Path.Combine(root.Value.FullName, "Directory.Packages.props"))
+        .Descendants(XName.Get "PackageVersion")
+    |> Seq.find (fun e -> attribute "Include" e = "Microsoft.Data.Sqlite")
+    |> attribute "Version"
+
 /// A package the pack stage wrote: `artifacts/pack/<id>.<Version>.nupkg`. Absent, the case fails.
 let private nupkg (id: string) =
     let path =
@@ -67,12 +75,17 @@ let private dependencies (id: string) : Set<string * string> =
     |> Seq.map (fun e -> attribute "id" e, attribute "version" e)
     |> Set.ofSeq
 
-/// The three packages, each with the dependencies it must have and nothing else (DECISIONS.md D1).
+/// The four packages, each with the dependencies it must have and nothing else (DECISIONS.md D1, D12).
 let private packages () = [
     "Fuaran.StreamStore", set [ "FSharp.Core" ]
     "Fuaran.StreamStore.Bound", set [ "FSharp.Core"; "Fuaran.StreamStore"; "Fuaran.Core.OpStream" ]
+    "Fuaran.StreamStore.Sqlite", set [ "FSharp.Core"; "Fuaran.StreamStore"; "Microsoft.Data.Sqlite" ]
     "Fuaran.StreamStore.Testing", set [ "FSharp.Core"; "Fuaran.StreamStore" ]
 ]
+
+/// The packages that run under Fable, and so ship their sources: every one but the SQLite store, which is .NET only.
+let private fablePackages () =
+    packages () |> List.filter (fun (id, _) -> id <> "Fuaran.StreamStore.Sqlite")
 
 let cases: Case list = [
     case "each package depends on exactly what it must, and the port on FSharp.Core alone"
@@ -80,18 +93,19 @@ let cases: Case list = [
         for (id, want) in packages () do
             equal expect $"the dependencies of {id}" want (dependencies id |> Set.map fst)
 
-    case "the packages depend on this version of the port and the pinned Core"
+    case "the packages depend on this version of the port, the pinned Core and the pinned Microsoft.Data.Sqlite"
     <| fun expect ->
         for (id, _) in packages () do
             for (dep, v) in dependencies id do
                 match dep with
                 | "Fuaran.StreamStore" -> equal expect $"{id}'s Fuaran.StreamStore" (version ()) v
                 | "Fuaran.Core.OpStream" -> equal expect $"{id}'s Fuaran.Core.OpStream" (coreVersion ()) v
+                | "Microsoft.Data.Sqlite" -> equal expect $"{id}'s Microsoft.Data.Sqlite" (sqliteVersion ()) v
                 | _ -> ()
 
-    case "each package ships its sources and project file under fable/"
+    case "each Fable-clean package ships its sources and project file under fable/"
     <| fun expect ->
-        for (id, _) in packages () do
+        for (id, _) in fablePackages () do
             use zip = ZipFile.OpenRead(nupkg id)
             let shipped = zip.Entries |> Seq.map _.FullName |> Set.ofSeq
             let project = Path.Combine(root.Value.FullName, "src", id, $"{id}.fsproj")
@@ -106,7 +120,25 @@ let cases: Case list = [
             for file in $"{id}.fsproj" :: compiled do
                 expect $"fable/{file} is missing from {id}" (shipped.Contains $"fable/{file}")
 
-    case "the pack holds the three packages and nothing else"
+    case "the SQLite store ships no fable/ sources: a Fable consumer cannot compile it"
+    <| fun expect ->
+        use zip = ZipFile.OpenRead(nupkg "Fuaran.StreamStore.Sqlite")
+
+        equal
+            expect
+            "its fable/ entries"
+            []
+            (zip.Entries
+             |> Seq.map _.FullName
+             |> Seq.filter (fun e -> e.StartsWith "fable/")
+             |> List.ofSeq)
+
+        expect
+            "it ships its assembly"
+            (zip.Entries
+             |> Seq.exists (fun e -> e.FullName = "lib/net10.0/Fuaran.StreamStore.Sqlite.dll"))
+
+    case "the pack holds the four packages and nothing else"
     <| fun expect ->
         let packed =
             Directory.GetFiles(Path.Combine(root.Value.FullName, "artifacts", "pack"), "*.nupkg")

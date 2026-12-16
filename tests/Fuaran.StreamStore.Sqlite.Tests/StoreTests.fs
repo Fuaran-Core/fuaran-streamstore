@@ -370,10 +370,12 @@ let cases: Case list = [
         let mutable behind = []
         let mutable pages = 0
 
-        // Read from the last served position until both writers are done and a read after that serves nothing.
+        // Read from the last served position until both writers are done and a read after that serves nothing, or a
+        // minute passes: a feed that serves rows again would otherwise keep the reader reading.
         let mutable draining = true
+        let deadline = Stopwatch.StartNew()
 
-        while draining do
+        while draining && deadline.Elapsed < TimeSpan.FromMinutes 1.0 do
             let done' = Volatile.Read &finished.contents = 2
             let page = ok "a feed read" (now ((feedOf reader).Read last 7))
             pages <- pages + 1
@@ -389,7 +391,8 @@ let cases: Case list = [
                 draining <- false
 
         do! Task.WhenAll(a, b) |> Async.AwaitTask
-        equal expect "rows served behind a served position" [] behind
+        equal expect "the first rows served behind a served position" [] (List.rev behind |> List.truncate 5)
+        expect "the reader stopped once the writers were done" (not draining)
         let whole = ok "the whole feed" (now ((feedOf reader).Read 0L 10000))
         equal expect "the rows written" (2 * appends) whole.Length
         equal expect "what the reader was served, read page by page, against the whole feed" whole (List.ofSeq served)

@@ -20,6 +20,12 @@ All three run on .NET and under Fable. Each ships its sources and project file u
 conditionally, so no host answers differently. The package cases hold the dependency sets exactly and the sources
 shipped.
 
+**Amended by fuaran-core#870: a fourth package, `Fuaran.StreamStore.Sqlite`** (D12), the SQLite store. It references
+the port and `Microsoft.Data.Sqlite` and nothing else; it runs on .NET only, because the provider loads a native
+engine, so it sets `FuaranDotNetOnly`, ships no `fable/` sources, and the Fable stage never reaches it. The other three
+are unchanged and stay Fable-clean. The package cases hold its dependency set and that it ships no `fable/` entry, and
+the pack list, the publish workflow and `gate-reads.json` name four packages.
+
 ## D2 — The store is opaque; a capability is data attached to it
 
 `StreamStore` is a sealed type with no public constructor, field or member. `StreamStore.create` makes one from a
@@ -197,3 +203,78 @@ and each fails the law named against it; a case fails when a law has no broken s
 and the durability law reopens it and reads back every stream, checkpoint, key and feed position as it was left. A
 store that declares it and gives no `Reopen` fails the law rather than skipping it, so a declaration cannot go
 unexamined.
+
+## D12 — The SQLite store
+
+`Fuaran.StreamStore.Sqlite` is the port's first durable store, taken from the UI host's SQLite sink
+(`Fuaran.UI.OpStream.Sqlite`: its `SqliteSink` and its connection module) with the UI's record taken out of it. What
+the sink did for storage (refusing a duplicate place, comparing a head inside an immediate transaction, the key table,
+a batch in one transaction, compaction in one step, telling contention from failure) reads four things of a record,
+and those are a row. The sink's own admission and load checks are not taken: they are the binding's (D6). Its copy
+stays in the UI host until fuaran#3142 moves the sinks onto this store.
+
+**Layout 2.** One database file holds every stream, in five tables: `stream_rows` (the position, the stream, the
+place, the two links and one `body` column, unique by stream and place), `stream_heads` (each appended stream's head),
+`stream_keys`, `stream_checkpoints`, and `stream_meta`, which names the layout as `2`. The head is stored, not derived
+from the rows: once a compaction removes every row a stream holds, the head must still be the head (D4, D10), and a
+checkpoint's hash is kept as given, so it cannot stand in. The tables are `STRICT`, so a value of the wrong type is an
+error rather than a quiet conversion. `SqliteStore.createWith` makes them, and the meta row, in one immediate
+transaction, after looking again under the write lock: several stores, in one process or several, may open one new
+file at the same moment, and the tables are made once. A database holding layout 1 (the UI sink's `op_stream`, with no
+`stream_meta`) is refused as `SqliteRefusal.LayoutOne`, and one whose meta table names any other layout as
+`SqliteRefusal.Layout`, both before anything is written, the journal mode included: migrating layout 1 is an act of
+its own (fuaran#3142), never a side effect of opening. A database other tables share is opened beside them. A database
+each connection opens anew (in memory, or a temporary one with no name) is refused as `Transient`: it would not outlive
+one act, and `MemoryStore` is the store for that.
+
+**One connection per act, one transaction per write.** Every act opens a connection of its own (from the provider's
+pool) and closes it before it answers. A write is one `BEGIN IMMEDIATE` transaction: the write lock is taken before the
+head is read, so the comparison and the insert are one step, and of several writers on one head, on one handle, on two
+handles or in several processes, exactly one lands and every other is refused `Stale` with the head the winner left.
+A read is one statement, which SQLite answers from one snapshot. The caller's callback is called after the connection
+is closed, outside any transaction or lock, so a callback may write to the store, or open a transaction of its own,
+at once. Every value is bound as a parameter; the one formatted value is the busy timeout in a pragma, an int.
+
+**Contention is a typed answer.** Each connection sets `busy_timeout` (five seconds by default, `SqliteSettings`), and
+the provider's own retry of a busy statement is bounded by the same figure (its command timeout, in whole seconds). A
+writer that finds another's write lock waits for it; when the other commits, it reads the new head and is refused
+`Stale`, so a racing loser never sees `Unavailable` while its timeout has time left. A wait that runs out answers
+`AppendRefusal.Unavailable` naming the timeout (a checkpoint, compaction or retire answers its error), and nothing was
+written: the transaction never began. This departs from the UI sink, which answered a timed-out append `StaleHead`
+with the head read again: when the other writer rolled back, that head is the one the caller expected, and a `Stale`
+naming the expected head as the actual one is false.
+
+**The feed's position is assigned inside the write transaction**, by `stream_rows`' `INTEGER PRIMARY KEY
+AUTOINCREMENT`. SQLite admits one writer at a time, so positions are assigned in the order the writes commit: a reader
+served position `p` has seen every write that committed before the one holding `p`, and any write committing later
+takes a position above every position given out so far. No row is ever served behind a served position. A test holds it
+with two writers on separate connections and a reader paging the feed while they write. `AUTOINCREMENT`, unlike a
+plain rowid or `max(position) + 1`, never gives a position out twice, after a compaction or a retire removes the
+highest rows, and after a reopen: SQLite keeps the highest position ever given in its own `sqlite_sequence` table, in
+the same transaction. A test removes the highest rows, retires the rest, reopens and appends.
+
+**What a commit promises.** The database is in write-ahead-log mode (readers and the writer do not block each other)
+and every connection sets `synchronous = FULL`: the log is flushed to the disk before a commit returns. An answered
+append therefore survives the process being killed (a test kills a process between a write and its answer: the keyed
+retry answers `Duplicate` with the first receipt, the unkeyed one `Stale`; and one holding an uncommitted write, which
+leaves nothing and frees the lock), and survives a power loss, provided the disk and file system honour a flush. It does
+not promise that against a disk or controller that acknowledges a flush it has not made, on a network file system
+(where the log's shared memory does not work at all), or against damage to the medium. A copy of the database must take
+the `-wal` file with it, or be taken after the log is checkpointed. The store declares `SurvivesRestart`, and the
+durability law reopens it.
+
+**Text.** Bodies, links, names and keys are SQLite `TEXT`, which it keeps as UTF-8. Measured, through the provider: NUL
+anywhere, line feeds, carriage returns, tabs, other control characters, non-ASCII and astral characters all come back
+exactly; an unpaired surrogate comes back as U+FFFD. So such text is refused as `Unkeepable` (D3), before any
+transaction, and a stream whose name holds one reads as never appended. A test pins the measurement: if SQLite or the
+provider ever keeps such text, it goes red and the refusal can be reconsidered.
+
+**Capabilities.** It claims keyed append (the key, checked first under any head, and the rows in one transaction),
+checkpoints with compaction (rows at or below and checkpoints below in one transaction, the head and the keys kept),
+the feed and retire (every table's rows of the stream in one transaction). It claims no hold: SQLite's locks serve a
+transaction, not a stream, and nothing asked for one here. The law kit passes over one handle on each database and over
+two handles on one database, every capability it claims, and the hold laws are skipped and named as skipped.
+
+**`SqliteConnections` is public**: the connection string with the command timeout set, opening a connection with the
+two pragmas, the write-ahead log, and telling contention from failure. A host that keeps tables of its own beside a
+store's (the UI host's DAG sinks, after fuaran#3142) opens them the same way rather than keeping a copy of the code.
