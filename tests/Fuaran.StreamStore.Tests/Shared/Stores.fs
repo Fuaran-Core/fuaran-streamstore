@@ -235,11 +235,11 @@ let private feedOver (f: FeedEntry list -> FeedEntry list) (store: StreamStore) 
     }
 
 /// A store whose guards are checked apart from the writes they guard: the head, and a keyed append's key, are read
-/// when the act is asked for, and the rows written afterwards without a second look. With `waits`, it answers later
-/// and writes after the wait, so racing acts all pass the check on either host; without, it answers at once with no
-/// lock, as a store does that forgets its acts may be called from several threads at once, and only real threads find
-/// it out.
-let checkThenWrite (waits: bool) () : StreamStore =
+/// when the act is asked for, and the rows written afterwards without a second look. With no `pause`, it answers later
+/// and writes after a wait, so racing acts all pass the check on either host. With one, it answers at once with no
+/// lock, as a store does that forgets its acts may be called from several threads at once, and runs the pause between
+/// the check and the write: only real threads find it out, and a pause that blocks makes them find it every time.
+let checkThenWrite (pause: (unit -> unit) option) () : StreamStore =
     let held = ref Map.empty<string, Row list>
     let keys = ref Map.empty<string * string, Head>
 
@@ -254,7 +254,8 @@ let checkThenWrite (waits: bool) () : StreamStore =
 
     /// Write after the wait, or at once.
     let afterwards (write: unit -> 'a) : Reply<'a> =
-        if waits then
+        match pause with
+        | None ->
             fun answer ->
                 Async.StartWithContinuations(
                     async {
@@ -265,8 +266,10 @@ let checkThenWrite (waits: bool) () : StreamStore =
                     raise,
                     raise
                 )
-        else
-            fun answer -> answer (write ())
+        | Some pause ->
+            fun answer ->
+                pause ()
+                answer (write ())
 
     let write (stream: string) (expected: Head) (rows: Row list) () =
         held.Value <- Map.add stream (rowsOf stream @ rows) held.Value
@@ -411,10 +414,10 @@ let broken: (string * Subject) list =
             }))
 
         "of several appends racing one head, exactly one lands, and every other answers Stale naming the winner's head",
-        memory "the head is checked before a wait and the rows written after it" (checkThenWrite true)
+        memory "the head is checked before a wait and the rows written after it" (checkThenWrite None)
 
         "keyed appends racing under one key write once, and every one answers the same receipt",
-        memory "the key is checked before a wait and the rows written after it" (checkThenWrite true)
+        memory "the key is checked before a wait and the rows written after it" (checkThenWrite None)
 
         "a refused append leaves no stream behind",
         memory

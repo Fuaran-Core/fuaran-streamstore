@@ -18,10 +18,16 @@ let cases: Case list = [
     <| fun expect -> equal expect "the racing laws" 2 racingLaws.Length
 
     // A store with no lock and no wait passes every racing law under Fable, where nothing runs at once; here the laws
-    // release their acts together on thread-pool threads, and must find it every time.
+    // release their acts together on thread-pool threads, and must find it every time, whatever the machine: the store
+    // sleeps between its check and its write, and the pool is asked for a thread for each of the four racers, so a
+    // machine with fewer cores than racers still has several acts past the check at once.
     caseAsync "on real threads, the racing laws fail a store that answers at once with no lock"
     <| fun expect -> async {
-        let subject = Subject.ofFresh "unlocked store" (Stores.checkThenWrite false)
+        let workers, ports = ThreadPool.GetMinThreads()
+        ThreadPool.SetMinThreads(max workers 4, ports) |> ignore
+
+        let subject =
+            Subject.ofFresh "unlocked store" (Stores.checkThenWrite (Some(fun () -> Thread.Sleep 1)))
 
         for law in racingLaws do
             let! result = Laws.check subject law
