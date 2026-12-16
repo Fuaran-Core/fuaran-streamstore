@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Fuaran.StreamStore.Bound: a chained record of any kind over a store. A record kind is bound by its Core ChainShape,
+    its hash, its anchor, its codec and its admission and load modes; Bound.append walks the records from the expected
+    head with Core's walker, encodes them and calls the store once, and Bound.read decodes and verifies. Ships the
+    binding for a Core op stream, whose body is Core's own record line. The one package here that references Core
+    (Fuaran.Core.OpStream); Fable-clean.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <PackageId>Fuaran.StreamStore.Bound</PackageId>
+    <Description>Fuaran.StreamStore.Bound: binds a hash-chained record of any kind to a Fuaran.StreamStore store. A binding names the record's Fuaran.Core chain shape, its hash, its genesis, its codec and how hard to check it; an append walks the records from the expected head with Core's chain walker and writes them in one call, every one or none, and a read decodes and verifies. Ships the binding for a Fuaran.Core op stream, whose rows are Core's own record lines. Depends on Fuaran.StreamStore, Fuaran.Core.OpStream and FSharp.Core; Fable-clean.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>fsharp;fable;fuaran;stream;store;hash-chain;op-stream</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Bound.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Fuaran.StreamStore/Fuaran.StreamStore.fsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+    <!-- Core's chain shape, walker and record line. Pinned once in Directory.Packages.props. -->
+    <PackageReference Include="Fuaran.Core.OpStream" />
+  </ItemGroup>
+</Project>

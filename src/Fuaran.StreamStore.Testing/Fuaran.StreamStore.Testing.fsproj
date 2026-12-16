@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Fuaran.StreamStore.Testing: the law kit. The laws every store is held to, as plain functions with no test
+    framework: a host runs its own store through them with one call (Laws.run) and reads a report of the laws that ran,
+    passed, failed and were skipped. A law runs for a store only when the store claims the capability it is about.
+    References Fuaran.StreamStore and FSharp.Core; Fable-clean.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <PackageId>Fuaran.StreamStore.Testing</PackageId>
+    <Description>Fuaran.StreamStore.Testing: the law kit for Fuaran.StreamStore stores. The laws of the base acts and of each capability, as plain functions with no test framework; a host runs its own store through every law with one call and reads which laws ran, passed, failed and were skipped because the store does not claim what they are about. Depends on Fuaran.StreamStore and FSharp.Core; Fable-clean.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>fsharp;fable;fuaran;stream;store;laws;testing</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Kit.fs" />
+    <Compile Include="Laws.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Fuaran.StreamStore/Fuaran.StreamStore.fsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+  </ItemGroup>
+</Project>

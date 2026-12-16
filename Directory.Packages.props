@@ -1,0 +1,18 @@
+<Project>
+  <PropertyGroup>
+    <!-- The one version every Fuaran.Core.* package is pinned at: one property for the producing repository, so the
+         pins cannot drift apart. Public packages on nuget.org. -->
+    <FuaranCoreVersion>0.48.0</FuaranCoreVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The port and the law kit reference FSharp.Core and nothing else (DECISIONS.md D1); a test pins each package's
+         dependency set. -->
+    <PackageVersion Include="FSharp.Core" Version="$(FSharpCoreVersion)" />
+    <!-- The binding (Fuaran.StreamStore.Bound): Core's chain shape, walker and record line. The one package here that
+         references Core. -->
+    <PackageVersion Include="Fuaran.Core.OpStream" Version="$(FuaranCoreVersion)" />
+    <!-- TEST-ONLY. Fable.Core gives the Node runner its process exit code. -->
+    <PackageVersion Include="Expecto" Version="10.2.3" />
+    <PackageVersion Include="Fable.Core" Version="5.0.0" />
+  </ItemGroup>
+</Project>

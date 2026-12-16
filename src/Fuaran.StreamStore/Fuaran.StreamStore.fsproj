@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Fuaran.StreamStore: the storage port for a named, append-only stream. A row of a sequence, two hash links and a
+    text body; the base acts (an append guarded by the stream's head, a read, the head, the names, a declared
+    durability); the capabilities a store may offer (keyed append, checkpoints with compaction, the feed, a hold across
+    processes, retire), attached to an opaque store and asked for as options; callback replies with a synchronous and
+    an Async adapter; and the memory store. It references FSharp.Core and nothing else (DECISIONS.md D1). Fable-clean:
+    the source ships under fable/ in the package (Directory.Build.props), and the gate runs the suite under Fable.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <PackageId>Fuaran.StreamStore</PackageId>
+    <Description>Fuaran.StreamStore: one storage port for a named, append-only stream. A store keeps rows of a sequence, two hash links and a text body, appends them under a guard on the stream's head that lands every row or none, and never reads a body or computes a hash. Keyed append, checkpoints with compaction, a feed across streams, a hold across processes and retire are capabilities a store offers and a caller asks for as options. Replies are callbacks, with a synchronous and an Async adapter. Ships the memory store. FSharp.Core only; Fable-clean.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>fsharp;fable;fuaran;stream;store;append-only;event-sourcing</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Reply.fs" />
+    <Compile Include="Streams.fs" />
+    <Compile Include="Capabilities.fs" />
+    <Compile Include="StreamStore.fs" />
+    <Compile Include="Memory.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+  </ItemGroup>
+</Project>

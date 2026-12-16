@@ -1,0 +1,37 @@
+<Project>
+  <PropertyGroup>
+    <!-- Central package versions (Directory.Packages.props) for every project of this repository. -->
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- The one FSharp.Core version of this repository, pinned in Directory.Packages.props: the version the published
+         Fuaran.Core.OpStream package the binding references depends on, so a consumer's closure holds one. -->
+    <FSharpCoreVersion>10.1.300</FSharpCoreVersion>
+    <!-- Warnings are errors in every project here; an incomplete match is one of them. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningsAsErrors>$(WarningsAsErrors);FS0025</WarningsAsErrors>
+    <WarnOn>3390;$(WarnOn)</WarnOn>
+    <!-- Nullness off, for every project, because Fable compiles them all. Under Fable 5.0.0 with nullness on, a
+         StringBuilder's ToString() in the Fuaran.Core sources the binding compiles from resolves to a function the
+         Fable library does not export, and the Node runner fails to load. -->
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <!-- The version every package in this repository ships at. STABILITY.md heads each version, says whether it is a
+         draft slot or released, and records what it holds. -->
+    <Version>0.1.0</Version>
+    <Authors>Andrew J. Willshire</Authors>
+    <Company>Diametrical Ltd</Company>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <Copyright>Copyright 2026 Diametrical Ltd</Copyright>
+    <PackageProjectUrl>https://github.com/Fuaran-Core/fuaran-streamstore</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Fuaran-Core/fuaran-streamstore</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <!-- Where packages restore from: the public registry, nuget.org. This repository has no nuget.config and never
+         reaches a local feed. -->
+    <FuaranRestorePath>public</FuaranRestorePath>
+  </PropertyGroup>
+  <!-- Fable source distribution: a packable project ships its source and project file under fable/ in the package, so
+       a Fable-compiled consumer compiles the package from source beside the lib/ assembly. -->
+  <ItemGroup Condition="'$(IsPackable)' == 'true' And '$(MSBuildProjectExtension)' == '.fsproj'">
+    <Content Include="$(MSBuildProjectFile)" PackagePath="fable/" />
+    <Content Include="*.fs" PackagePath="fable/" />
+  </ItemGroup>
+</Project>
