@@ -86,6 +86,20 @@ and a non-empty head's `Seq` is then exactly Core's anchor sequence for the next
 An empty append at the head writes nothing and answers the head. `Held` is a hold's refusal (D10); `Unkeepable` is
 text the store cannot keep exactly (D3); `Unavailable` is a store that could not act.
 
+**Amended by fuaran-core#870: `Indeterminate`, and what `Unavailable` promises.** A store over durable storage meets a
+failure it cannot classify: one that comes after the write was asked to commit (a failed flush, a commit whose answer
+was lost). The write may prove durable, or may be lost, and a store that answered `Unavailable` there would promise
+"nothing was written" without knowing it. So `Unavailable` is answered only when nothing can have been committed (no
+write was asked of the storage, or the one asked was undone before it could land), and such a failure is
+`Indeterminate of reason`: the one refusal that may leave the stream changed. The caller finds out rather than guesses:
+it reads the head; or it retries under the same key (`Duplicate` with the receipt if the append landed); or it retries
+at the same expected head (`Stale` naming the head the append left if it landed, and it lands if it did not). Once a
+commit has returned, the append landed, and a later failure (closing a connection) does not turn the answer into a
+refusal. A save, compaction or retire, whose errors are text, says the same in its text: that nothing was written, or
+that the store cannot say whether it was. The memory store and the binding need no change: the memory store has no
+commit to fail, and the binding passes the store's refusal through. The SQLite store answers it (D12); the file store
+meets the same case at its flush.
+
 ## D5 — An act answers through a callback
 
 Every act returns a `Reply<'a>`, `('a -> unit) -> unit`: a function given the callback that takes its answer. It is
@@ -224,8 +238,21 @@ file at the same moment, and the tables are made once. A database holding layout
 `stream_meta`) is refused as `SqliteRefusal.LayoutOne`, and one whose meta table names any other layout as
 `SqliteRefusal.Layout`, both before anything is written, the journal mode included: migrating layout 1 is an act of
 its own (fuaran#3142), never a side effect of opening. A database other tables share is opened beside them. A database
-each connection opens anew (in memory, or a temporary one with no name) is refused as `Transient`: it would not outlive
-one act, and `MemoryStore` is the store for that.
+that is not a file is refused as `Transient`: it would not outlive its connections, and `MemoryStore` is the store for
+that. The store asks the open connection, never the connection string, because SQLite reads several spellings of a
+database in memory (`:memory:`, `file::memory:`, a `file:` URI with `mode=memory`, with or without a shared cache, the
+provider's `Mode=Memory`) and an empty name opens a temporary one. Measured, `PRAGMA database_list` reports an empty
+file for `main` under every one of those spellings and the full path for a file, however it was named, so an empty
+file is `Transient`, read before anything is written. A test opens every spelling.
+
+**The database must take the write-ahead log.** Once the layout is read, the store asks for the log, and SQLite answers
+the mode it adopted. A database that keeps another mode (SQLite answers the old mode when it cannot change it, as for
+a database in memory or a file system without the shared memory the log needs) is refused as
+`SqliteRefusal.Unavailable`, naming the mode it kept, with the tables unwritten: under the rollback journal a reader
+blocks a commit, so the concurrency this record states would not hold, and a commit could meet SQLITE_BUSY, so the
+store opens only a database in the log rather than run two regimes. A connection that cannot write at all (a read-only
+one) is refused the same way, by the error SQLite raises for the request; a test opens one, and the file is left as it
+was.
 
 **One connection per act, one transaction per write.** Every act opens a connection of its own (from the provider's
 pool) and closes it before it answers. A write is one `BEGIN IMMEDIATE` transaction: the write lock is taken before the
@@ -243,6 +270,21 @@ writer that finds another's write lock waits for it; when the other commits, it 
 written: the transaction never began. This departs from the UI sink, which answered a timed-out append `StaleHead`
 with the head read again: when the other writer rolled back, that head is the one the caller expected, and a `Stale`
 naming the expected head as the actual one is false.
+
+**A failure once the commit is asked for is `Indeterminate`** (D4). Every failure before `COMMIT` (the wait for the
+lock, a statement, anything the act raised) is `Unavailable`: the transaction is rolled back, or dies with its
+connection, and nothing was written. A failure from `COMMIT` is `Indeterminate`, for an I/O error at the flush may leave
+a commit record in the log that a later open recovers. One case is confirmed instead: SQLite answers SQLITE_BUSY from
+`COMMIT` when it cannot take the lock a commit needs, and leaves the transaction open with nothing written. The store
+answers `Unavailable` there only when the connection confirms a transaction is still open (autocommit off) and its
+rollback succeeds; SQLITE_BUSY reported once the transaction has ended is `Indeterminate`. A measured case shows SQLite
+leaving the transaction open after SQLITE_BUSY from `COMMIT`, on a rollback-journal database where a reader holds its
+lock; under the log, which the store requires, a commit does not wait for readers, so the case is a guard. Once the
+commit has returned, the write landed, and a failure closing the connection leaves the answer `Ok`. A save, compaction
+or retire says which in its error: "nothing was written", or that the store "cannot say whether the write landed".
+An internal seam (`WriteFaults`, visible to the suite and to no caller) fails a write before its commit is asked for,
+at the commit (failing without landing, landing and then failing, SQLITE_BUSY on an open transaction and on an ended
+one), and once the commit has returned; a test holds each answer, and what the database holds after it.
 
 **The feed's position is assigned inside the write transaction**, by `stream_rows`' `INTEGER PRIMARY KEY
 AUTOINCREMENT`. SQLite admits one writer at a time, so positions are assigned in the order the writes commit: a reader

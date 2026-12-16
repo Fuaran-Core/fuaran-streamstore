@@ -32,7 +32,8 @@ than the slot already holds advances it.
 
 A draft: not yet tagged or published. The first cut, by fuaran-core#869. It holds:
 
-- **The port** (`Fuaran.StreamStore`): `Row`, `Head`, `AppendRefusal` (its `Unkeepable` case by fuaran-core#870),
+- **The port** (`Fuaran.StreamStore`): `Row`, `Head`, `AppendRefusal` (its `Unkeepable` and `Indeterminate` cases
+  by fuaran-core#870, and `Unavailable` now answered only when nothing can have been committed: DECISIONS D4),
   `Durability`, the five base acts in `Streams`,
   the capabilities `Keyed`, `Checkpoints`, `Feed`, `Hold` and `Retire`, the opaque `StreamStore` with its `with…`
   functions and accessors, `Reply` with its synchronous (`tryNow`) and `Async` (`toAsync`, `ofAsync`) adapters, and

@@ -80,7 +80,10 @@ One database file holds every stream, under layout 2, which its `stream_meta` ta
 layout is refused by name and left unwritten. Each append compares the head and writes its rows in one immediate
 transaction, so of several writers on one head, in one process or many, exactly one lands and the others are told the
 head it left. A writer that waits out the busy timeout (`SqliteSettings`, five seconds by default) is refused
-`Unavailable`, with nothing written. The feed's positions are assigned in commit order and never reused. The database
+`Unavailable`, with nothing written; a failure once the commit has been asked for is `Indeterminate`, since the
+append may have landed: read the head, or retry under the same key or at the same expected head, to find out. A
+database that is not a file, however the connection string spells it, is refused as `Transient`, and one that cannot
+take the write-ahead log is refused. The feed's positions are assigned in commit order and never reused. The database
 is in write-ahead-log mode with `synchronous = FULL`: an answered append survives the process ending and, on a disk that
 honours a flush, a power loss. Text SQLite cannot keep exactly (an unpaired surrogate) is refused as `Unkeepable`. It
 claims keyed append, checkpoints, the feed and retire, and declares `SurvivesRestart`. `SqliteConnections` opens a
