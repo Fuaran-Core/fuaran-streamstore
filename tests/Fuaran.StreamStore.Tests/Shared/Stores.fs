@@ -485,6 +485,34 @@ let broken: (string * Subject) list =
         "a keyed append the store refuses records no key",
         memory "a refused keyed append records its key" (breakStore (ownKeys scoped forgetStream forgetStream true))
 
+        "text a store cannot keep exactly is refused as Unkeepable and writes nothing; it is never changed",
+        memory
+            "a body's unpaired surrogates become replacement characters"
+            (breakStreams (fun s -> {
+                s with
+                    Append =
+                        fun stream expected rows ->
+                            let replace (body: string) =
+                                System.String(
+                                    body.ToCharArray()
+                                    |> Array.mapi (fun i c ->
+                                        let paired =
+                                            (System.Char.IsHighSurrogate c
+                                             && i + 1 < body.Length
+                                             && System.Char.IsLowSurrogate body[i + 1])
+                                            || (System.Char.IsLowSurrogate c
+                                                && i > 0
+                                                && System.Char.IsHighSurrogate body[i - 1])
+
+                                        if System.Char.IsSurrogate c && not paired then
+                                            char 0xFFFD
+                                        else
+                                            c)
+                                )
+
+                            s.Append stream expected (rows |> List.map (fun r -> { r with Body = replace r.Body }))
+            }))
+
         // `ownKeys` records a key on every append that answers Ok, the empty one at the head included.
         "a keyed append of no rows is decided by the head alone, writes nothing and leaves its key fresh",
         memory "a keyed append of no rows records its key" (breakStore (ownKeys scoped keep forgetStream false))

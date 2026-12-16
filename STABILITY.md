@@ -36,6 +36,6 @@ A draft: not yet tagged or published. The first cut, by fuaran-core#869. It hold
 - **The binding** (`Fuaran.StreamStore.Bound`): `Binding`, `Admission`, `LoadVerification`, `BoundRefusal`,
   `BoundFault`, and `Bound.append`, `.read`, `.anchorOf` and `.ofStream`.
 - **The law kit** (`Fuaran.StreamStore.Testing`): `Subject`, `Capability`, `Law`, `Verdict`, `Report`, and the
-  35 laws in `Laws.all`, run by `Laws.run`, two of them racing acts on real threads on .NET (D9).
+  36 laws in `Laws.all`, run by `Laws.run`, two of them racing acts on real threads on .NET (D9).
 
 Dependencies: FSharp.Core 10.1.300; the binding adds Fuaran.Core.OpStream 0.48.0.

@@ -253,6 +253,103 @@ module Laws =
             e.Equal("the rows, links as given", rows, back)
         })
 
+    /// Text holding an unpaired surrogate, built from its code units: a string literal may not keep one.
+    let private unpaired: (string * string) list = [
+        "a lone high surrogate", System.String [| 'h'; char 0xD800; 'i' |]
+        "a lone low surrogate", System.String [| 'l'; char 0xDC00; 'o' |]
+        "a pair reversed", System.String [| char 0xDC00; char 0xD83D |]
+        "a high surrogate at the end", System.String [| 'e'; char 0xDBFF |]
+    ]
+
+    let unkeepableRefused =
+        simple
+            "text a store cannot keep exactly is refused as Unkeepable and writes nothing; it is never changed"
+            [ Capability.Base ]
+            (fun e store -> async {
+                let kept (result: Result<'a, AppendRefusal>) =
+                    match result with
+                    | Ok _ -> Some true
+                    | Error(AppendRefusal.Unkeepable _) -> Some false
+                    | Error _ -> None
+
+                for (what, text) in unpaired do
+                    let! head = Act.head store "body"
+                    let rows = Rows.after head "u" [ text ]
+                    let! result = Act.tryAppend store "body" head rows
+                    let! back = Act.all store "body"
+
+                    match kept result with
+                    | Some true -> e.Equal(sprintf "a body with %s, kept" what, text, (List.last back).Body)
+                    | Some false ->
+                        let! head' = Act.head store "body"
+                        e.Equal(sprintf "the head after a body with %s was refused" what, head, head')
+                    | None ->
+                        e.That(sprintf "a body with %s answered neither Ok nor Unkeepable: %A" what result, false)
+
+                for (what, name) in unpaired do
+                    let! before = Act.names store
+                    let rows = Rows.count Head.empty "n" 1
+                    let! result = Act.tryAppend store name Head.empty rows
+                    let! names = Act.names store
+
+                    match kept result with
+                    | Some true ->
+                        e.That(sprintf "a stream named with %s is named as given" what, List.contains name names)
+                        let! back = Act.all store name
+                        e.Equal(sprintf "the rows of a stream named with %s" what, rows, back)
+                    | Some false ->
+                        e.Equal(sprintf "the names after a stream named with %s was refused" what, before, names)
+                    | None ->
+                        e.That(
+                            sprintf "a stream named with %s answered neither Ok nor Unkeepable: %A" what result,
+                            false
+                        )
+
+                if Capability.claimed store Capability.Keyed then
+                    // Two keys that differ only in their unpaired surrogate: a store that changed them would take the
+                    // second for the first.
+                    let first = System.String [| 'k'; char 0xD800 |]
+                    let second = System.String [| 'k'; char 0xDBFF |]
+                    let! head = Act.head store "keys"
+                    let rows = Rows.count head "k" 1
+                    let! one = Act.keyed store "keys" first head rows
+
+                    match kept one with
+                    | Some true ->
+                        let next = Rows.headAfter head rows
+                        let more = Rows.count next "k" 1
+                        let! two = Act.keyed store "keys" second next more
+
+                        e.Equal(
+                            "a second key differing in its surrogate",
+                            Ok(KeyedOutcome.Appended(Rows.headAfter next more)),
+                            two
+                        )
+                    | Some false ->
+                        let! head' = Act.head store "keys"
+                        e.Equal("the head after a key was refused", head, head')
+                    | None ->
+                        e.That(sprintf "a key with a lone surrogate answered neither Ok nor Unkeepable: %A" one, false)
+
+                if Capability.claimed store Capability.Checkpoints then
+                    let! head = Act.append store "saved" Head.empty (Rows.count Head.empty "s" 1)
+                    let body = snd unpaired.Head
+
+                    let! saved =
+                        Act.trySave store "saved" {
+                            Seq = 1
+                            Hash = head.Hash
+                            Body = body
+                        }
+
+                    let! listed = Act.checkpoints store "saved"
+
+                    match saved with
+                    | Ok() ->
+                        e.Equal("a checkpoint body with a lone surrogate, kept", [ body ], listed |> List.map _.Body)
+                    | Error _ -> e.Equal("the checkpoints after a body with a lone surrogate was refused", [], listed)
+            })
+
     // ---------------------------------------------------------------------------------------------------------------
     //  Keyed append.
     // ---------------------------------------------------------------------------------------------------------------
@@ -1005,6 +1102,7 @@ module Laws =
         refusedLeavesNoStream
         anyText
         linksUnchecked
+        unkeepableRefused
         racingAppends
         keyedOnce
         keyedRefusedRecordsNoKey

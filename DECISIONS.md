@@ -47,6 +47,18 @@ byte for byte: line feeds, carriage returns, tabs, NUL and non-ASCII characters 
 a character (a line-delimited file reserves the line feed) escapes it on the way in and out; no caller does. A law holds
 a body full of them.
 
+**Amended by fuaran-core#870: text a store cannot keep is refused by type, never changed.** A .NET or JavaScript
+string may hold an unpaired surrogate, which is not Unicode text and has no UTF-8 form. A store whose medium keeps UTF-8
+(the SQLite store; a file store) would have it replaced on the way in by U+FFFD: a body would come back other than it
+went in, and two stream names or two keys differing only there would become one. So the port has a fifth refusal,
+`AppendRefusal.Unkeepable`, which an append or a keyed append answers, writing nothing, when a body, the stream's name
+or a key holds what the store cannot keep exactly; a checkpoint whose text the store cannot keep is refused through
+`Save`'s error. A store that can keep such text (the memory store) keeps it. A stream whose name could never be stored
+reads as one never appended. A law holds both answers and refuses a third: kept exactly, or refused as `Unkeepable`
+with nothing written, and never changed. Escaping was the other way open, and was not taken: it would make the
+store's column something other than the record's text, which every reader of the database (a migration, a host's
+own query, another language's reader of the same file) would then have to unescape.
+
 ## D4 — The head is the guard, and an append lands every row or none
 
 `Head = { Seq; Hash }`: the stream's last row's place and hash. `Head.empty` (`{ Seq = 0; Hash = "" }`) is the head of
@@ -65,8 +77,8 @@ compaction. A Core op record's place is zero-based: the binding stores the recor
 and a non-empty head's `Seq` is then exactly Core's anchor sequence for the next record. The store holds no genesis:
 `Head.empty` is not a hash anyone computed, and the binding maps it to its own anchor (D6).
 
-An empty append at the head writes nothing and answers the head. `Held` is a hold's refusal (D10); `Unavailable` is a
-store that could not act.
+An empty append at the head writes nothing and answers the head. `Held` is a hold's refusal (D10); `Unkeepable` is
+text the store cannot keep exactly (D3); `Unavailable` is a store that could not act.
 
 ## D5 — An act answers through a callback
 

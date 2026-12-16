@@ -48,6 +48,10 @@ type AppendRefusal =
     | Misplaced of expected: int * actual: int
     /// Another live process holds the stream (`Hold`). `detail` says what the store knows of the holder.
     | Held of detail: string
+    /// The store cannot keep the append's text exactly as given (DECISIONS.md D3): a body, the stream's name or a key
+    /// holds what the store's medium cannot represent, such as an unpaired surrogate in a store that keeps UTF-8.
+    /// `detail` names what and where. A store never changes such text to keep it; it refuses, and writes nothing.
+    | Unkeepable of detail: string
     /// The store could not do the act: its storage failed or could not be reached. Nothing was written.
     | Unavailable of reason: string
 
