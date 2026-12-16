@@ -23,7 +23,8 @@ let rec private findRoot (dir: DirectoryInfo) : DirectoryInfo =
         | null -> failwith "no Fuaran.StreamStore.slnx above the test's directory"
         | parent -> findRoot parent
 
-let private root = lazy (findRoot (DirectoryInfo AppContext.BaseDirectory))
+/// The repository root; the ladder cases read the tree from it too.
+let internal root = lazy (findRoot (DirectoryInfo AppContext.BaseDirectory))
 
 let private attribute (name: string) (element: XElement) : string =
     match element.Attribute(XName.Get name) with

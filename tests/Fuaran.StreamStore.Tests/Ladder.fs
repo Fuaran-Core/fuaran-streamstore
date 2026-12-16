@@ -16,21 +16,9 @@ open System.Text.Json
 open System.Text.RegularExpressions
 open Fuaran.StreamStore.Tests.Check
 
-/// The repository root: the nearest ancestor of the test assembly holding `proofs.json` and the solution.
-let private repoRoot =
-    let rec up (dir: DirectoryInfo | null) =
-        match dir with
-        | null ->
-            failwith
-                "the repository root (proofs.json beside Fuaran.StreamStore.slnx) is not an ancestor of the test assembly"
-        | dir when
-            File.Exists(Path.Combine(dir.FullName, "proofs.json"))
-            && File.Exists(Path.Combine(dir.FullName, "Fuaran.StreamStore.slnx"))
-            ->
-            dir.FullName
-        | dir -> up dir.Parent
-
-    up (DirectoryInfo AppContext.BaseDirectory)
+/// The repository root, found as the package cases find it: the nearest ancestor of the test assembly holding the
+/// solution.
+let private repoRoot = PackageTests.root.Value.FullName
 
 let private levels = set [ "proved"; "tested"; "assumed"; "policy" ]
 
