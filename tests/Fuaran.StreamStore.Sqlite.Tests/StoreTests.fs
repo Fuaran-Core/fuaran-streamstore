@@ -136,11 +136,15 @@ let cases: Case list = [
         use connection = raw path
         equal expect "the host's row" (box "kept") (scalar connection "SELECT x FROM host_own;")
 
-    case "a database each connection opens anew is refused as transient"
+    case "a database that is not a file is refused as transient, however the connection string spells it"
     <| fun expect ->
         for connectionString in
             [
                 "Data Source=:memory:"
+                "Data Source=file::memory:"
+                "Data Source=file::memory:?cache=shared"
+                "Data Source=file:x?mode=memory&cache=shared"
+                "Data Source=file:x?mode=memory;Pooling=False"
                 "Data Source=named;Mode=Memory;Cache=Shared"
                 "Data Source="
             ] do
@@ -150,6 +154,47 @@ let cases: Case list = [
                 (sprintf "%s answered %A" connectionString result)
                 (match result with
                  | Error SqliteRefusal.Transient -> true
+                 | _ -> false)
+
+        closeAll ()
+
+    case "a file named by a URI is a file: it opens, and outlives every connection"
+    <| fun expect ->
+        let path = fresh ()
+        let uri = sprintf "Data Source=file:%s" (path.Replace('\\', '/'))
+        let store = ok "the open" (SqliteStore.create uri)
+
+        let h =
+            ok "an append" (now ((streams store).Append "a" Head.empty (rows Head.empty "a" 2)))
+
+        closeAll ()
+        let again = ok "the open again" (SqliteStore.create uri)
+        equal expect "the head after every connection closed" (Ok h) (now ((streams again).Head "a"))
+        equal expect "the head read through the path" (Ok h) (now ((streams (opening path)).Head "a"))
+
+    case "a database that cannot take the write-ahead log is refused as unavailable, and left as it was"
+    <| fun expect ->
+        // Measured: on a read-only connection SQLite refuses the change of mode outright; the store answers that.
+        let path = madeBy "CREATE TABLE host_own (x TEXT);"
+        let before = digest path
+        let result = SqliteStore.create (at path + ";Mode=ReadOnly")
+
+        expect
+            (sprintf "the read-only open answered %A" result)
+            (match result with
+             | Error(SqliteRefusal.Unavailable _) -> true
+             | _ -> false)
+
+        equal expect "the file's bytes" before (digest path)
+
+        // A database that answers the request for the log with another mode keeps that mode: it is refused by name.
+        equal expect "the log taken" None (SqliteStore.journalRefusal "wal")
+
+        for mode in [ "delete"; "truncate"; "persist"; "memory"; "off" ] do
+            expect
+                (sprintf "journal mode %s" mode)
+                (match SqliteStore.journalRefusal mode with
+                 | Some(SqliteRefusal.Unavailable reason) -> reason.Contains(sprintf "journal mode %s" mode)
                  | _ -> false)
 
     case "a file that is not a database is refused as unavailable, and left as it was"

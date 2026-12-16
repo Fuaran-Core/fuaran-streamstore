@@ -28,6 +28,7 @@ let private tests =
     <| testList "Fuaran.StreamStore.Sqlite" [
         ofCases "Laws" LawTests.cases
         ofCases "Store" StoreTests.cases
+        ofCases "Commit" CommitTests.cases
         ofCases "Processes" ProcessTests.cases
     ]
 

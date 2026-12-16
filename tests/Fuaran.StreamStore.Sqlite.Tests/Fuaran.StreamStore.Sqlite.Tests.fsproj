@@ -17,6 +17,7 @@
     <Compile Include="Children.fs" />
     <Compile Include="LawTests.fs" />
     <Compile Include="StoreTests.fs" />
+    <Compile Include="CommitTests.fs" />
     <Compile Include="ProcessTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>

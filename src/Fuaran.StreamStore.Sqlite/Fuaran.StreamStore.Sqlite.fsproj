@@ -25,6 +25,10 @@
     <Compile Include="SqliteStore.fs" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The suite reaches the internal write seam (WriteFaults) to fail a write before, at and after its commit. -->
+    <InternalsVisibleTo Include="Fuaran.StreamStore.Sqlite.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Fuaran.StreamStore/Fuaran.StreamStore.fsproj" />
   </ItemGroup>
   <ItemGroup>

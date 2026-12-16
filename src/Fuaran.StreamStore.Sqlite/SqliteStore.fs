@@ -15,17 +15,47 @@ type SqliteRefusal =
     | LayoutOne
     /// The database's `stream_meta` table names a layout this version does not read, as found there.
     | Layout of layout: string
-    /// The connection string names a database that each connection opens anew (one in memory, or a temporary one with
-    /// no name), which would not outlive a single act. `MemoryStore` is the store for a database that is not a file.
+    /// The database is not a file: one in memory, however the connection string spells it (`:memory:`, a `file:` URI
+    /// with `:memory:` or `mode=memory`, `Mode=Memory`), or a temporary one with no name. SQLite reports no file for
+    /// it, and it would not outlive its connections. `MemoryStore` is the store for a database that is not a file.
     | Transient
     /// The database could not be opened or read: `reason` says why.
     | Unavailable of reason: string
 
-/// The connection string a store opens and the settings it opens it with.
+/// Where a write can be made to fail, for the suite only (DECISIONS.md D12): just before its commit is asked for, at
+/// the commit, and once the commit has returned. Internal: no caller of the store reaches it.
+type internal WriteFaults = {
+    BeforeCommit: unit -> unit
+    Commit: SqliteTransaction -> unit
+    AfterCommit: unit -> unit
+}
+
+[<RequireQualifiedAccess>]
+module internal WriteFaults =
+
+    /// No fault: the commit is the transaction's own.
+    let none: WriteFaults = {
+        BeforeCommit = ignore
+        Commit = fun tx -> tx.Commit()
+        AfterCommit = ignore
+    }
+
+/// The connection string a store opens, the settings it opens it with, and the faults its writes meet.
 type internal SqliteDatabase = {
     Settings: SqliteSettings
     ConnectionString: string
+    Faults: WriteFaults
 }
+
+/// How a failed write is answered: `Unavailable` when nothing can have been committed, `Indeterminate` once the write
+/// had been asked to commit and its outcome is unknown.
+type internal WriteFailures<'e> = {
+    Unavailable: string -> 'e
+    Indeterminate: string -> 'e
+}
+
+/// SQLITE_BUSY from COMMIT itself, with the transaction confirmed still open and then rolled back: nothing was written.
+exception internal CommitRolledBack of SqliteException
 
 /// The SQLite store (DECISIONS.md D12): every stream in one database file, under layout 2. It claims keyed append,
 /// checkpoints with compaction, the feed and retire, claims no hold, and declares `SurvivesRestart`. Each act opens a
@@ -217,30 +247,89 @@ INSERT INTO stream_meta (name, value) VALUES ('layout', $layout);"""
             "the database was busy: another connection held its write lock past the busy timeout of %g ms"
             db.Settings.BusyTimeout.TotalMilliseconds
 
+    /// The failures of an append, as `AppendRefusal`s.
+    let private refusals: WriteFailures<AppendRefusal> = {
+        Unavailable = AppendRefusal.Unavailable
+        Indeterminate = AppendRefusal.Indeterminate
+    }
+
+    /// The failures of a save, compaction or retire, as the error text they answer, which says which kind it is.
+    let private errors: WriteFailures<string> = { Unavailable = id; Indeterminate = id }
+
+    /// Whether the connection has a transaction open: SQLite leaves autocommit off for as long as one is.
+    let private inTransaction (connection: SqliteConnection) : bool =
+        SQLitePCL.raw.sqlite3_get_autocommit connection.Handle = 0
+
+    /// Ask for the commit. SQLite answers SQLITE_BUSY from COMMIT itself when it cannot take the lock a commit needs,
+    /// and leaves the transaction open, nothing written (measured in the suite): that one case is confirmed on the
+    /// connection, rolled back, and answered as nothing written. Any other failure leaves the outcome unknown.
+    let private commit (db: SqliteDatabase) (connection: SqliteConnection) (tx: SqliteTransaction) =
+        try
+            db.Faults.Commit tx
+        with :? SqliteException as ex when ex.SqliteErrorCode = 5 && inTransaction connection ->
+            tx.Rollback()
+            raise (CommitRolledBack ex)
+
     /// One write: an immediate transaction, committed when `act` answers `Ok` and rolled back otherwise. `BEGIN
     /// IMMEDIATE` takes the write lock before the first read, so what `act` compares is what it writes over: one
-    /// writer at a time, waiting up to the busy timeout for the lock. A wait that runs out, or any failure, answers
-    /// `failed` of a reason, with nothing written.
+    /// writer at a time, waiting up to the busy timeout for the lock. A failure before the commit is asked for, the
+    /// wait for the lock running out included, answers `Unavailable` of a reason, with nothing written. A failure once
+    /// the commit has been asked for answers `Indeterminate`: the transaction may be durable or lost (D4, D12), unless
+    /// it is SQLITE_BUSY from COMMIT on a transaction confirmed still open, which is rolled back and is `Unavailable`.
+    /// Once the commit has returned, the write landed: a failure closing the connection after it changes nothing.
     let private write
         (db: SqliteDatabase)
-        (failed: string -> 'e)
+        (failures: WriteFailures<'e>)
         (act: SqliteConnection -> SqliteTransaction -> Result<'a, 'e>)
         : Result<'a, 'e> =
-        try
-            use connection = connect db
-            use tx = connection.BeginTransaction(deferred = false)
+        let mutable answer: Result<'a, 'e> option = None
+        let mutable committing = false
 
-            match act connection tx with
-            | Ok value ->
-                tx.Commit()
-                Ok value
-            | Error e ->
-                tx.Rollback()
-                Error e
-        with
-        | :? SqliteException as ex when SqliteConnections.isContention ex ->
-            Error(failed (busy db + "; nothing was written"))
-        | ex -> Error(failed (sprintf "the database could not be written: %s; nothing was written" ex.Message))
+        let failure =
+            try
+                use connection = connect db
+                use tx = connection.BeginTransaction(deferred = false)
+
+                match act connection tx with
+                | Error e ->
+                    answer <- Some(Error e)
+                    tx.Rollback()
+                | Ok value ->
+                    db.Faults.BeforeCommit()
+                    committing <- true
+                    commit db connection tx
+                    answer <- Some(Ok value)
+                    db.Faults.AfterCommit()
+
+                None
+            with ex ->
+                Some ex
+
+        match answer, failure with
+        // The act refused, and nothing was committed; or the commit returned, and the write landed. What failed after
+        // either (a rollback, closing the connection) changes neither.
+        | Some answered, _ -> answered
+        | None, Some(CommitRolledBack ex) ->
+            Error(
+                failures.Unavailable(
+                    sprintf
+                        "the database was busy at the commit (%s); the transaction was rolled back, and nothing was written"
+                        ex.Message
+                )
+            )
+        | None, Some ex when committing ->
+            Error(
+                failures.Indeterminate(
+                    sprintf
+                        "the commit failed (%s); the store cannot say whether the write landed: read the stream to find out"
+                        ex.Message
+                )
+            )
+        | None, Some(:? SqliteException as ex) when SqliteConnections.isContention ex ->
+            Error(failures.Unavailable(busy db + "; nothing was written"))
+        | None, Some ex ->
+            Error(failures.Unavailable(sprintf "the database could not be written: %s; nothing was written" ex.Message))
+        | None, None -> Error(failures.Indeterminate "the write answered nothing; read the stream to find out")
 
     /// One read, on a connection of its own.
     let private reading (db: SqliteDatabase) (act: SqliteConnection -> 'a) : Result<'a, string> =
@@ -318,13 +407,13 @@ INSERT INTO stream_meta (name, value) VALUES ('layout', $layout);"""
     let private append (db: SqliteDatabase) (stream: string) (expected: Head) (rows: Row list) =
         match unkept (("the stream's name", stream) :: rowTexts rows) with
         | Some why -> Error(AppendRefusal.Unkeepable why)
-        | None -> write db AppendRefusal.Unavailable (fun c tx -> appendOn c tx stream expected rows)
+        | None -> write db refusals (fun c tx -> appendOn c tx stream expected rows)
 
     let private appendKeyed (db: SqliteDatabase) (stream: string) (key: string) (expected: Head) (rows: Row list) =
         match unkept (("the stream's name", stream) :: ("the key", key) :: rowTexts rows) with
         | Some why -> Error(AppendRefusal.Unkeepable why)
         | None ->
-            write db AppendRefusal.Unavailable (fun c tx ->
+            write db refusals (fun c tx ->
                 let first =
                     query
                         c
@@ -390,7 +479,7 @@ INSERT INTO stream_meta (name, value) VALUES ('layout', $layout);"""
         with
         | Some why -> Error why
         | None ->
-            write db id (fun c tx ->
+            write db errors (fun c tx ->
                 let head = headOn c (Some tx) stream
 
                 let taken () =
@@ -460,7 +549,7 @@ INSERT INTO stream_meta (name, value) VALUES ('layout', $layout);"""
         if not (keeps stream) then
             Error none
         else
-            write db id (fun c tx ->
+            write db errors (fun c tx ->
                 let parameters = [ "$stream", box stream; "$through", box through ]
 
                 let held =
@@ -513,7 +602,7 @@ INSERT INTO stream_meta (name, value) VALUES ('layout', $layout);"""
         if not (keeps stream) then
             Ok()
         else
-            write db id (fun c tx ->
+            write db errors (fun c tx ->
                 execute c (Some tx) """DELETE FROM stream_rows WHERE stream = $stream;
 DELETE FROM stream_keys WHERE stream = $stream;
 DELETE FROM stream_checkpoints WHERE stream = $stream;
@@ -546,53 +635,83 @@ DELETE FROM stream_heads WHERE stream = $stream;""" [ "$stream", box stream ]
             Retire = fun stream -> answering (fun () -> retire db stream)
         }
 
-    /// Open the database `connectionString` names as a store, with `settings`. A database with none of the store's
-    /// tables gains them, and the layout, in one transaction; one that holds them is opened as it is; one that holds
-    /// another layout is refused by name, unwritten (`SqliteRefusal`). Several stores may open one database at once, a
-    /// new one included, in one process or several: the tables are made once. The database is put in
-    /// write-ahead-log mode.
-    let createWith (settings: SqliteSettings) (connectionString: string) : Result<StreamStore, SqliteRefusal> =
-        try
-            let builder = SqliteConnectionStringBuilder connectionString
+    /// The file of the connection's main database, as SQLite reports it: empty for one in memory and for a temporary
+    /// one, however the connection string spells it (a path, a URI, `:memory:`, a mode or none).
+    let private mainFile (connection: SqliteConnection) : string =
+        query connection None "PRAGMA database_list;" [] (fun r ->
+            r.GetString 1, (if r.IsDBNull 2 then "" else r.GetString 2))
+        |> List.tryFind (fun (name, _) -> name = "main")
+        |> Option.map snd
+        |> Option.defaultValue ""
 
-            if
-                builder.Mode = SqliteOpenMode.Memory
-                || String.IsNullOrEmpty builder.DataSource
-                || builder.DataSource = ":memory:"
-            then
+    /// The refusal of a database whose journal mode, once the write-ahead log was asked for, is not the log: the store
+    /// does not open it (D12). Nothing was written: SQLite keeps the mode it had when it cannot change it.
+    let internal journalRefusal (mode: string) : SqliteRefusal option =
+        if String.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase) then
+            None
+        else
+            Some(
+                SqliteRefusal.Unavailable(
+                    sprintf
+                        "the database did not take the write-ahead log: SQLite kept journal mode %s, and the store opens only a database in the log"
+                        mode
+                )
+            )
+
+    /// `createWith`, with the faults its writes meet: `WriteFaults.none` but in the suite.
+    let internal openWith
+        (faults: WriteFaults)
+        (settings: SqliteSettings)
+        (connectionString: string)
+        : Result<StreamStore, SqliteRefusal> =
+        try
+            let db = {
+                Settings = settings
+                ConnectionString = SqliteConnections.connectionString settings connectionString
+                Faults = faults
+            }
+
+            use connection = connect db
+
+            // Read first, so a database the store will not open is refused before anything, the journal mode
+            // included, is written to it. The connection says whether its database is a file: the string is not
+            // parsed, because SQLite reads several spellings of a database in memory.
+            if mainFile connection = "" then
                 Error SqliteRefusal.Transient
             else
-                let db = {
-                    Settings = settings
-                    ConnectionString = SqliteConnections.connectionString settings connectionString
-                }
-
-                use connection = connect db
-
-                // Read first, so a database of another layout is refused before anything, the journal mode included,
-                // is written to it.
                 match layoutOn connection None with
                 | Error refusal -> Error refusal
                 | Ok _ ->
-                    SqliteConnections.useWriteAheadLog connection |> ignore
-                    use tx = connection.BeginTransaction(deferred = false)
+                    match journalRefusal (SqliteConnections.useWriteAheadLog connection) with
+                    | Some refusal -> Error refusal
+                    | None ->
+                        use tx = connection.BeginTransaction(deferred = false)
 
-                    // Again, under the write lock: another store may have made the tables since the first look.
-                    match layoutOn connection (Some tx) with
-                    | Error refusal ->
-                        tx.Rollback()
-                        Error refusal
-                    | Ok(Some _) ->
-                        tx.Rollback()
-                        Ok(storeOf db)
-                    | Ok None ->
-                        execute connection (Some tx) schema [ "$layout", box (string layout) ] |> ignore
-                        tx.Commit()
-                        Ok(storeOf db)
+                        // Again, under the write lock: another store may have made the tables since the first look.
+                        match layoutOn connection (Some tx) with
+                        | Error refusal ->
+                            tx.Rollback()
+                            Error refusal
+                        | Ok(Some _) ->
+                            tx.Rollback()
+                            Ok(storeOf db)
+                        | Ok None ->
+                            execute connection (Some tx) schema [ "$layout", box (string layout) ] |> ignore
+                            tx.Commit()
+                            Ok(storeOf db)
         with
         | :? SqliteException as ex when SqliteConnections.isContention ex ->
             Error(SqliteRefusal.Unavailable "the database was busy past the busy timeout while it was opened")
         | ex -> Error(SqliteRefusal.Unavailable ex.Message)
+
+    /// Open the database `connectionString` names as a store, with `settings`. A database with none of the store's
+    /// tables gains them, and the layout, in one transaction; one that holds them is opened as it is; one that holds
+    /// another layout is refused by name, unwritten (`SqliteRefusal`). A database that is not a file, whatever the
+    /// connection string calls it, is refused as `Transient`, and one that cannot take the write-ahead log as
+    /// `Unavailable`, both unwritten. Several stores may open one database at once, a new one included, in one process
+    /// or several: the tables are made once. The database is put in write-ahead-log mode.
+    let createWith (settings: SqliteSettings) (connectionString: string) : Result<StreamStore, SqliteRefusal> =
+        openWith WriteFaults.none settings connectionString
 
     /// Open the database `connectionString` names as a store, with `SqliteSettings.standard`.
     let create (connectionString: string) : Result<StreamStore, SqliteRefusal> =
