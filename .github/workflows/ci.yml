@@ -2,7 +2,9 @@ name: CI
 
 # The gate on every push to main and every pull request, on Linux and Windows: run.ps1, the same command a contributor
 # runs locally. It publishes nothing. Both runners restore the SQLite store's native engine from nuget.org and run its
-# suite, child processes included, so the native assets are shown loading on each.
+# suite, child processes included, so the native assets are shown loading on each; and both run the file store's suite,
+# whose hold is measured on each system's own locks (share modes on Windows, `flock` and `/proc/self/fd` on Linux).
+# No macOS runner: the file store's hold is not measured there, and nothing is claimed for it.
 
 on:
   push:

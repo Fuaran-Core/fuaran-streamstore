@@ -26,6 +26,11 @@ engine, so it sets `FuaranDotNetOnly`, ships no `fable/` sources, and the Fable 
 are unchanged and stay Fable-clean. The package cases hold its dependency set and that it ships no `fable/` entry, and
 the pack list, the publish workflow and `gate-reads.json` name four packages.
 
+**Amended by fuaran-core#871: a fifth package, `Fuaran.StreamStore.Files`** (D13), the file store. It references the
+port and nothing else; it runs on .NET only, because its hold is the operating system's file locks, so it sets
+`FuaranDotNetOnly` and ships no `fable/` sources. The package cases hold its dependency set and that it ships no
+`fable/` entry, and the pack list, the publish workflow and `gate-reads.json` name five packages.
+
 ## D2 — The store is opaque; a capability is data attached to it
 
 `StreamStore` is a sealed type with no public constructor, field or member. `StreamStore.create` makes one from a
@@ -320,3 +325,120 @@ two handles on one database, every capability it claims, and the hold laws are s
 **`SqliteConnections` is public**: the connection string with the command timeout set, opening a connection with the
 two pragmas, the write-ahead log, and telling contention from failure. A host that keeps tables of its own beside a
 store's (the UI host's DAG sinks, after fuaran#3142) opens them the same way rather than keeping a copy of the code.
+
+## D13 — The file store
+
+`Fuaran.StreamStore.Files` is the port's second durable store, taken from the file journal store of the released
+`Fuaran.Program.Server` 0.20.0 (`JournalStore.file`) with the journal's own record taken out of it. What that store
+did for storage (one file per run named by a digest, a line of a digest, a tab and a body, written through with one
+write and one flush, a torn tail trimmed before the next append and ignored on read, one live process per run by an
+exclusive lock file that proves itself) reads nothing of a journal entry, and is kept. Its digest check on read is not
+taken: it is the binding's (D6). Its copy stays in that package until fuaran#3144 moves it onto this store.
+
+The journal's line alone cannot meet the port, and what follows is each place it falls short and what the store does
+instead. `STABILITY.md` states the resulting form well enough to write a reader from it; the suite's fixtures were
+written from that text by a script, not by this store, and read as it says.
+
+**Two row lines in one file.** The plain line is the journal's: 64 lowercase hexadecimal digits, a tab and the body,
+with the row's place and previous link implied by where the line stands (the previous link is the hash of the row
+before, or the stream's genesis for the first). A row is written as a plain line exactly when that line carries it: its
+hash is 64 lowercase hexadecimal digits, its `Prev` is the hash before it, and its body holds no line feed. Any other
+row is a full line, `+` and its `Prev`, `Hash` and `Body` split by tabs, each with the backslash, line feed, carriage
+return and tab escaped; `+` begins no plain line. So every journal file is a stream, and the laws that any text is kept
+and that links are not checked (D3, D6) hold unchanged. A body may be any text the file can keep, NUL and every control
+character included.
+
+**Every row or none, across a kill.** A journal accepts the first lines of a batch a kill cut short; the port does not
+(D4). A batch of two rows or more is framed: an opening line, `#` and the count, then the rows, then a closing line,
+`#`. A reader ignores a frame the file ends inside, whole, and the next append cuts it off. A single row needs no
+frame, and a journal file holds none, so each of its lines stands alone. The count in the opening line would be enough
+to find a frame's end; the closing line is written as well, for this reason: with the count alone, the end is inferred, and an opening
+line whose count was damaged upward turns the whole rows after it into what looks like a frame the file ends inside,
+which the next append would then cut off, destroying rows that were answered. With the end written, an unclosed frame
+at the end of the file is only what a write cut short leaves, and a count that disagrees with its closing line is
+damage. It costs two bytes a batch. A test cuts a file at every byte of its last append (a framed batch, a single plain
+row and a single full row): every cut reads as the stream before the append or with all of it, and the next append
+lands after the whole rows. A journal reader that knows only plain lines does not read a file holding a frame or a full
+line; `STABILITY.md` says so.
+
+**Names.** Files are named by the SHA-256 of the stream's name, so `Names` cannot be read from them. The name is kept
+in a name file beside the rows, written and flushed before the stream's first append; retire removes the rows first and
+the name last, so a retire cut short leaves a name with no rows, which is no stream, as is a name with an empty rows
+file or one holding only a torn tail. A rows file with no name file (a directory a journal store wrote) is named by
+`FileSettings.NameOf`, from its first row's body; where that is not given or answers nothing, `Names` is an error naming
+the file, so a stream is never left out silently. A name file whose content is not the name of its rows' file is an
+error too. Two names that differ only in an unpaired surrogate would share a UTF-8 form, U+FFFD, and so a file: such a
+name, like such a body or link, is refused as `Unkeepable` before any file is touched (D3), and a read of it answers as
+a stream never appended, touching nothing.
+
+**The genesis** is `FileSettings.Genesis`, from a stream's name to a string, used only as the `Prev` of a plain first
+line, written or read. The store checks no digest: tampering with a body is found by the binding, which walks the
+chain (a test reads a tampered journal through one and is refused at the changed row), and structural damage by the
+store. A plain first line read with no genesis given is damage.
+
+**Damage is an error, never a repair.** Every line that is not the torn tail and is not a line of the form, or stands
+where the form puts no such line, is an error naming the file and the line, on read, on a head and on an append, which
+answers `Unavailable` with that reason and writes nothing. The suite holds a line of NUL bytes, an empty line, a short
+line ended by a line feed, a frame whose count runs past its end followed by more lines, frames opened inside frames,
+closed where none is open and of one row, unknown escapes and field counts, uppercase digits, and bytes that are not
+UTF-8; the file is unchanged after each.
+
+**The head** needs the row count, which only reading the file gives. It is cached on the hold, with the length of the
+file it was read from: it is used only while this process holds the stream and the file's length is that length, it is
+forgotten before every write and set again only once the write has been flushed, and it goes with the hold. After any
+failed write or flush the next act reads the file again.
+
+**A failed write or flush is cut back.** The store cuts the file back to its length before the append and flushes the
+cut: if that succeeds the answer is `Unavailable` and nothing was written; if not, the answer is `Indeterminate` (D4),
+and the next read finds what the file holds, the batch whole or not at all, since a cut-short batch is a torn tail. A cut
+of a torn tail that fails before the write refuses the append `Unavailable`. An internal seam (`FileFaults`, visible to
+the suite and to no caller) fails the open, the write (after half its bytes), the flush (after the bytes reached the
+file) and the cut; a test holds each answer, and what the file holds after it. The same seam counts one open, one write
+and one flush of the rows file for a batch, and one cut more after a torn tail.
+
+**No released-run mark.** The journal store keeps a mark of a run released by this process and refuses an append to it
+until it is read again, because its appends carried no expected head. Here every append carries one, and the head
+guard does that work: after a release, another process may take the stream and append, and the first process's append
+is refused `Held` while the other holds it and `Stale` once it has let go. A test runs exactly that across two real
+processes.
+
+**The hold.** A process holds a stream by opening `<stem>.lock` exclusively and proves the hold by a second exclusive
+open of its own, which must be refused, so a file system or runtime that gives no exclusive lock is refused
+`Unavailable` rather than trusted (a test sets the runtime's switch that turns its advisory locks off, in a child
+process, on Linux). The hold is shared by every handle in a process, through one table keyed by the lock file's full
+path, and every act on a stream runs under it, one at a time in the process: the comparison of the head and the write
+are one step, so of several appends racing one head on one handle, on two handles or in two processes, exactly one
+lands. Another process's appends are refused `Held` and its reads and heads with an error naming the stream, before
+anything is read or written. The measured platform facts are kept from the journal store: on Windows the lock file is
+opened sharing only deletion, the system removes it when the handle closes, a kill included, and an open that meets a
+file being removed is retried a bounded number of times; on Linux and macOS the runtime takes
+`flock(LOCK_EX | LOCK_NB)`, a refusal is the `IOException` carrying `EWOULDBLOCK` (11 on Linux, 35 on macOS), and on
+Linux the holder reads its own descriptor table (`/proc/self/fd`) to see where the lock file is named now, removes it
+when it gives the hold up, and leaves a killed holder's file for the next holder to take. Before each act the hold is
+checked to still guard its stream (the lock file still where it was taken, and on Linux the descriptor still naming
+it): a directory removed or moved under a live hold leaves one that guards nothing, and the act is refused
+`Unavailable` and the hold given up, so nothing is ever written under it; a release or a retire after it makes no
+directory, and a later act takes a hold afresh. Windows refuses the move; a test holds both. A process holds at most 4,096 streams at once
+and refuses another `Unavailable` until it releases one. macOS runs the Linux mechanism and is not measured: no runner
+covers it, and nothing is claimed for it.
+
+The kit's `Rival` and `Abandon` need another holder. An internal seam gives a second hold table, which stands for a
+second process (an abandon closes its lock files without removing them, as a kill does), and the suite also runs the
+hold laws and the durability law with every handle in a child process of its own (a rival a second child, an abandon a
+kill), besides the cases the journal store's process tests held: a second live process refused with nothing written,
+a killed holder blocking no one, a release another process takes up, a retire in another process, and two processes
+racing for one stream, where one lands and the other is `Held`, round after round. The negative race case forces its
+collision through a seam between the comparison and the write, never relying on the number of cores: with the hold's
+order switched off both racers answer `Ok` and an answered row is lost; with it, one lands and one is `Stale`.
+
+**What a read leaves.** `Names` takes no hold and reads only the first whole row of each rows file. Every other act
+takes the hold, so a read or head of a stream that does not exist makes the directory if it is absent and leaves the
+lock file while this process holds the stream, and nothing else: no rows file and no name file, so it names no stream.
+A release removes the lock file (on Windows and Linux). A retire of a stream in a directory that is not there answers
+`Ok` and makes nothing. Callbacks run after every lock is released, so a callback may act on the stream at once.
+
+**Capabilities.** It claims the hold and retire (the rows, then the name, then the hold given up), and declares
+`SurvivesRestart`: an answered append has been flushed to the disk. It claims no keyed append, checkpoints or feed: the
+journal store had none, and nothing asked for them here. The law kit passes over one handle on each directory, over two
+handles on one directory in one process, and, for the hold and durability laws, with every handle in a child process;
+the keyed, checkpoint and feed laws are skipped and named as skipped.

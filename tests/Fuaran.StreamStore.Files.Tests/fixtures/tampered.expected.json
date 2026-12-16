@@ -1,0 +1,24 @@
+{
+  "name": "tampered-run",
+  "settings": "journal",
+  "rows": [
+    {
+      "seq": 1,
+      "prev": "370823df5c6d8dd3c9ee9a89b3eedc67dd6e9a66e3c6aa85a77f4453e41df78a",
+      "hash": "fc0089eea595119cca3d1beec3def84727f29043ebdf891a027a3b6803bd0d61",
+      "body": "{\"$type\":\"Attempted\",\"invocation\":\"tampered-run\",\"step\":0}"
+    },
+    {
+      "seq": 2,
+      "prev": "fc0089eea595119cca3d1beec3def84727f29043ebdf891a027a3b6803bd0d61",
+      "hash": "4bf2623b982a0f941a85ac71302c013736b907a836825e46ef75fe207274d828",
+      "body": "{\"$type\":\"Completed\",\"invocation\":\"tampered-run\",\"step\":0,\"value\":\"99\"}"
+    },
+    {
+      "seq": 3,
+      "prev": "4bf2623b982a0f941a85ac71302c013736b907a836825e46ef75fe207274d828",
+      "hash": "e72f36c093a4097b1215a3a6e15c31d37a735b75c6b4304132e94a0c628f0510",
+      "body": "{\"$type\":\"Attempted\",\"invocation\":\"tampered-run\",\"step\":1}"
+    }
+  ]
+}

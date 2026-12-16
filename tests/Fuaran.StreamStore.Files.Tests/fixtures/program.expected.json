@@ -1,0 +1,42 @@
+{
+  "name": "fixture-run-0001",
+  "settings": "journal",
+  "rows": [
+    {
+      "seq": 1,
+      "prev": "30b89f8cc896cffd1ad7999f87b0855861c866a6b66eb2ed49e2224c2fe8533e",
+      "hash": "cae57c442963717b41ee7df7ada033c3268fe0f06312447bd0fce0d3cf4e32dd",
+      "body": "{\"$type\":\"Attempted\",\"capability\":\"read:config\",\"invocation\":\"fixture-run-0001\",\"step\":0}"
+    },
+    {
+      "seq": 2,
+      "prev": "cae57c442963717b41ee7df7ada033c3268fe0f06312447bd0fce0d3cf4e32dd",
+      "hash": "45a46604ee20cab1fee8efdd349a1e92f3e5f67623626df667be2d0070d2980d",
+      "body": "{\"$type\":\"Completed\",\"capability\":\"read:config\",\"invocation\":\"fixture-run-0001\",\"step\":0,\"value\":\"café, naïve, 日本語\"}"
+    },
+    {
+      "seq": 3,
+      "prev": "45a46604ee20cab1fee8efdd349a1e92f3e5f67623626df667be2d0070d2980d",
+      "hash": "764a4b12f2e22829b38462dd273ed091d817ca46ad2aa4f624527c64d1b74e65",
+      "body": "{\"$type\":\"Attempted\",\"capability\":\"host:validate\",\"invocation\":\"fixture-run-0001\",\"step\":1}"
+    },
+    {
+      "seq": 4,
+      "prev": "764a4b12f2e22829b38462dd273ed091d817ca46ad2aa4f624527c64d1b74e65",
+      "hash": "f61bae040c16c3d869b9926beb12c94438cf5d4b7c563c9a9d43babf9c5745ad",
+      "body": "{\"$type\":\"RefusedRetryable\",\"capability\":\"host:validate\",\"invocation\":\"fixture-run-0001\",\"reason\":\"transient\",\"step\":1}"
+    },
+    {
+      "seq": 5,
+      "prev": "f61bae040c16c3d869b9926beb12c94438cf5d4b7c563c9a9d43babf9c5745ad",
+      "hash": "4d0640750cb78cb291373caf9d74004c632e1c6247fda4871279b6bcc17d1242",
+      "body": "{\"$type\":\"Completed\",\"capability\":\"host:validate\",\"invocation\":\"fixture-run-0001\",\"step\":1,\"value\":\"ok\"}"
+    },
+    {
+      "seq": 6,
+      "prev": "4d0640750cb78cb291373caf9d74004c632e1c6247fda4871279b6bcc17d1242",
+      "hash": "e0ac24819b80c30542ba73a13b342ea32f8c4f905e635bb78a194bf6754aa975",
+      "body": "{\"$type\":\"Completed\",\"capability\":\"Release\",\"invocation\":\"fixture-run-0001\",\"step\":-2,\"value\":\"released\"}"
+    }
+  ]
+}

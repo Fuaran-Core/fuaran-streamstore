@@ -75,17 +75,22 @@ let private dependencies (id: string) : Set<string * string> =
     |> Seq.map (fun e -> attribute "id" e, attribute "version" e)
     |> Set.ofSeq
 
-/// The four packages, each with the dependencies it must have and nothing else (DECISIONS.md D1, D12).
+/// The five packages, each with the dependencies it must have and nothing else (DECISIONS.md D1, D12, D13).
 let private packages () = [
     "Fuaran.StreamStore", set [ "FSharp.Core" ]
     "Fuaran.StreamStore.Bound", set [ "FSharp.Core"; "Fuaran.StreamStore"; "Fuaran.Core.OpStream" ]
+    "Fuaran.StreamStore.Files", set [ "FSharp.Core"; "Fuaran.StreamStore" ]
     "Fuaran.StreamStore.Sqlite", set [ "FSharp.Core"; "Fuaran.StreamStore"; "Microsoft.Data.Sqlite" ]
     "Fuaran.StreamStore.Testing", set [ "FSharp.Core"; "Fuaran.StreamStore" ]
 ]
 
-/// The packages that run under Fable, and so ship their sources: every one but the SQLite store, which is .NET only.
+/// The stores that run on .NET only: the SQLite store loads a native engine, and the file store holds a stream by the
+/// operating system's file locks.
+let private dotNetOnly = [ "Fuaran.StreamStore.Files"; "Fuaran.StreamStore.Sqlite" ]
+
+/// The packages that run under Fable, and so ship their sources: every one but the .NET-only stores.
 let private fablePackages () =
-    packages () |> List.filter (fun (id, _) -> id <> "Fuaran.StreamStore.Sqlite")
+    packages () |> List.filter (fun (id, _) -> not (List.contains id dotNetOnly))
 
 let cases: Case list = [
     case "each package depends on exactly what it must, and the port on FSharp.Core alone"
@@ -120,25 +125,25 @@ let cases: Case list = [
             for file in $"{id}.fsproj" :: compiled do
                 expect $"fable/{file} is missing from {id}" (shipped.Contains $"fable/{file}")
 
-    case "the SQLite store ships no fable/ sources: a Fable consumer cannot compile it"
+    case "the .NET-only stores ship no fable/ sources: a Fable consumer cannot compile them"
     <| fun expect ->
-        use zip = ZipFile.OpenRead(nupkg "Fuaran.StreamStore.Sqlite")
+        for id in dotNetOnly do
+            use zip = ZipFile.OpenRead(nupkg id)
 
-        equal
+            equal
+                expect
+                $"the fable/ entries of {id}"
+                []
+                (zip.Entries
+                 |> Seq.map _.FullName
+                 |> Seq.filter (fun e -> e.StartsWith "fable/")
+                 |> List.ofSeq)
+
             expect
-            "its fable/ entries"
-            []
-            (zip.Entries
-             |> Seq.map _.FullName
-             |> Seq.filter (fun e -> e.StartsWith "fable/")
-             |> List.ofSeq)
+                $"{id} ships its assembly"
+                (zip.Entries |> Seq.exists (fun e -> e.FullName = $"lib/net10.0/{id}.dll"))
 
-        expect
-            "it ships its assembly"
-            (zip.Entries
-             |> Seq.exists (fun e -> e.FullName = "lib/net10.0/Fuaran.StreamStore.Sqlite.dll"))
-
-    case "the pack holds the four packages and nothing else"
+    case "the pack holds the five packages and nothing else"
     <| fun expect ->
         let packed =
             Directory.GetFiles(Path.Combine(root.Value.FullName, "artifacts", "pack"), "*.nupkg")

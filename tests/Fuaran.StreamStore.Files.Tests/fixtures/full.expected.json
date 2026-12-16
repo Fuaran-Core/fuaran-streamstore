@@ -1,0 +1,30 @@
+{
+  "name": "escapes",
+  "settings": "standard",
+  "rows": [
+    {
+      "seq": 1,
+      "prev": "",
+      "hash": "a",
+      "body": "line one\nline two"
+    },
+    {
+      "seq": 2,
+      "prev": "a",
+      "hash": "b\tc",
+      "body": "back\\slash \\n not a feed"
+    },
+    {
+      "seq": 3,
+      "prev": "elsewhere",
+      "hash": "",
+      "body": "cr\r\nlf"
+    },
+    {
+      "seq": 4,
+      "prev": "",
+      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+      "body": "after an empty hash"
+    }
+  ]
+}

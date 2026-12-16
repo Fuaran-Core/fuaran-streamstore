@@ -11,11 +11,12 @@ Apache-2.0. See `LICENSE` and `NOTICE`. Version 0.1.0 is a draft: see `STABILITY
 |---|---|---|
 | `Fuaran.StreamStore` | The port: `Row`, `Head`, `Streams`, the capabilities, the opaque `StreamStore`, `Reply`, and `MemoryStore` | FSharp.Core |
 | `Fuaran.StreamStore.Bound` | The binding: a chained record kind over a store, with the chain checked on append and on read | FSharp.Core, Fuaran.StreamStore, Fuaran.Core.OpStream |
+| `Fuaran.StreamStore.Files` | The file store: a directory with one file for each stream, in a journal's line form, durable across a restart, one live process holding a stream at a time. .NET only | FSharp.Core, Fuaran.StreamStore |
 | `Fuaran.StreamStore.Sqlite` | The SQLite store: every stream in one database file, durable across a restart, safe across processes. .NET only | FSharp.Core, Fuaran.StreamStore, Microsoft.Data.Sqlite |
 | `Fuaran.StreamStore.Testing` | The law kit: every promise of the port, as plain functions any store's own test project can run | FSharp.Core, Fuaran.StreamStore |
 
 The port, the binding and the law kit run on .NET and under Fable: each ships its sources under `fable/`, and no source
-answers differently on the two hosts. The SQLite store runs on .NET only and ships none.
+answers differently on the two hosts. The SQLite and file stores run on .NET only and ship none.
 
 ## The port
 
@@ -88,6 +89,30 @@ is in write-ahead-log mode with `synchronous = FULL`: an answered append survive
 honours a flush, a power loss. Text SQLite cannot keep exactly (an unpaired surrogate) is refused as `Unkeepable`. It
 claims keyed append, checkpoints, the feed and retire, and declares `SurvivesRestart`. `SqliteConnections` opens a
 connection the way the store does, for a host's own tables beside it.
+
+## The file store
+
+```fsharp
+open Fuaran.StreamStore
+
+let store = FileStore.create "streams"
+(StreamStore.streams store).Head "orders" (printfn "%A")
+```
+
+A directory holds one file for each stream, named by the SHA-256 of the stream's name, with the name kept in a file
+beside it. Each row is a line: a digest, a tab and the body when the row's hash is a digest that follows from the row
+before it, so a journal written in that form reads as a stream (`FileSettings.Genesis` names where its chain hangs
+from, `FileSettings.NameOf` names a stream from its first entry); any other row is one escaped line, so any text and
+any links are kept exactly. An append is written through to the disk in one write and one flush; a batch of several
+rows is framed, so a kill leaves every row of it or none, and the next append cuts off what the kill left. A write that
+fails is cut back: then nothing was written (`Unavailable`), and if the cut fails too the store cannot say
+(`Indeterminate`). A damaged line is an error naming the file and the line, never repaired. `STABILITY.md` states the
+form.
+
+Every act on a stream first takes this process's hold on it, an exclusive lock file that proves itself, so another
+live process's acts on the stream are refused `Held` until the holder releases it, retires it or ends; every handle in
+one process shares the hold. A process killed holding a stream blocks no one. It claims the hold and retire, and
+declares `SurvivesRestart`. Its hold is measured on Windows and Linux; macOS is not measured.
 
 ## The binding
 

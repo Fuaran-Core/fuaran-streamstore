@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Check the Fuaran.StreamStore repository: tools, the publication boundary, formatting, build, the four packages and
+    Check the Fuaran.StreamStore repository: tools, the publication boundary, formatting, build, the five packages and
     the suites on .NET, and the shared suite under Fable.
 
 .DESCRIPTION
@@ -15,17 +15,21 @@
                    Each rule must first match its own example, so no rule can be edited into silence.
       3. format    fantomas --check over src/ and tests/.
       4. build     dotnet build Fuaran.StreamStore.slnx.
-      5. tests     the four packages packed to artifacts/pack/, then two Expecto suites. The main suite: the shared
+      5. tests     the five packages packed to artifacts/pack/, then three Expecto suites. The main suite: the shared
                    cases (replies, the store and its capabilities, the binding, the law kit over the memory store, a
                    store that holds and a store that declares it survives a restart, and each broken store failing the
                    law named against it), and the package cases, which read the nupkgs just packed (their dependency
                    sets, their fable/ sources) and the store's public shape. The SQLite suite (.NET only): the law kit
                    over the SQLite store, on one handle and on two handles over one file, the store's own cases, and
                    child processes of the suite racing one head and killed mid-act. Its database files go under
-                   artifacts/sqlite-tests/ and are removed when it ends.
+                   artifacts/sqlite-tests/ and are removed when it ends. The file store's suite (.NET only): the law
+                   kit over the file store, on one handle, on two handles in one process and with every handle in a
+                   child process; the file's form against the committed fixtures; the store's own cases; and child
+                   processes holding, releasing, racing for and killed holding a stream. Its directories go under
+                   artifacts/files-tests/ and are removed when it ends.
       6. fable     the shared cases under Fable: tests/Fuaran.StreamStore.Tests/Node transpiled with the repository's
                    `fable` tool (it compiles the three Fable-clean libraries from their sources, by project reference)
-                   and run under Node. The SQLite store is .NET only and is not reached.
+                   and run under Node. The SQLite and file stores are .NET only and are not reached.
 
     Every stage seeds $global:LASTEXITCODE before it runs, so a stage that is skipped, or that runs no native command,
     cannot inherit another stage's verdict. A skipped stage reports SKIPPED, never PASS.
@@ -65,7 +69,13 @@ function Stop-OnFailure([string] $Name) {
     Write-Host "PASS - $Name" -ForegroundColor Green
 }
 
-$packages = @("Fuaran.StreamStore", "Fuaran.StreamStore.Bound", "Fuaran.StreamStore.Sqlite", "Fuaran.StreamStore.Testing")
+$packages = @(
+    "Fuaran.StreamStore",
+    "Fuaran.StreamStore.Bound",
+    "Fuaran.StreamStore.Files",
+    "Fuaran.StreamStore.Sqlite",
+    "Fuaran.StreamStore.Testing"
+)
 
 # 1. tools
 Write-Stage "tools"
@@ -157,7 +167,7 @@ else {
         Stop-OnFailure "tests (pack src/$package)"
     }
 
-    foreach ($suite in @("Fuaran.StreamStore.Tests", "Fuaran.StreamStore.Sqlite.Tests")) {
+    foreach ($suite in @("Fuaran.StreamStore.Tests", "Fuaran.StreamStore.Sqlite.Tests", "Fuaran.StreamStore.Files.Tests")) {
         $global:LASTEXITCODE = 0
         if ($SkipBuild) {
             dotnet run --project (Join-Path "tests" $suite) -c Debug -- --summary

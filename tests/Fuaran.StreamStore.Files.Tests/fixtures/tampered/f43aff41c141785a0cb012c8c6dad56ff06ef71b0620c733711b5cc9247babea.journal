@@ -1,0 +1,3 @@
+fc0089eea595119cca3d1beec3def84727f29043ebdf891a027a3b6803bd0d61	{"$type":"Attempted","invocation":"tampered-run","step":0}
+4bf2623b982a0f941a85ac71302c013736b907a836825e46ef75fe207274d828	{"$type":"Completed","invocation":"tampered-run","step":0,"value":"99"}
+e72f36c093a4097b1215a3a6e15c31d37a735b75c6b4304132e94a0c628f0510	{"$type":"Attempted","invocation":"tampered-run","step":1}

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Fuaran.StreamStore.Files: the file store, taken from a durable journal store whose files are one per run. A
+    directory holds one file for each stream, in the journal's own line form (a digest, a tab, a body), so a journal
+    written before reads as a stream; a row that line cannot carry exactly is written in a full, escaped line, and a
+    batch is framed so a kill leaves every row of it or none. Written through to the disk, one write and one flush for
+    a batch. One live process holds a stream at a time, by an exclusive lock file that proves itself. It references the
+    port and nothing else (DECISIONS.md D1, D13). .NET only: it ships no fable/ sources.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <FuaranDotNetOnly>true</FuaranDotNetOnly>
+    <PackageId>Fuaran.StreamStore.Files</PackageId>
+    <Description>Fuaran.StreamStore.Files: the file store for Fuaran.StreamStore. A directory with one file for each stream, in a journal's line form (a digest, a tab and the body), so a journal written in that form reads as a stream. Written through to the disk with one write and one flush for a batch; a batch cut short by a kill is ignored whole and trimmed before the next append. One live process holds a stream at a time, by an exclusive lock file that proves itself. Claims the hold and retire, and declares that it survives a restart. .NET only.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>fsharp;fuaran;stream;store;append-only;event-sourcing;journal;files</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="FileForm.fs" />
+    <Compile Include="Holds.fs" />
+    <Compile Include="FileStore.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The suite reaches the internal seams: a second hold table (another process), and the write faults. -->
+    <InternalsVisibleTo Include="Fuaran.StreamStore.Files.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Fuaran.StreamStore/Fuaran.StreamStore.fsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+  </ItemGroup>
+</Project>

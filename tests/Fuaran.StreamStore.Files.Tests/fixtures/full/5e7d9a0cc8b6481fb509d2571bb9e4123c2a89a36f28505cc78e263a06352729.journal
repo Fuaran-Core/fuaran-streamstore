@@ -1,0 +1,6 @@
++	a	line one\nline two
+#2
++a	b\tc	back\\slash \\n not a feed
++elsewhere		cr\r\nlf
+#
+2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881	after an empty hash
