@@ -2,10 +2,12 @@
   <Folder Name="/src/">
     <Project Path="src/Fuaran.StreamStore/Fuaran.StreamStore.fsproj" />
     <Project Path="src/Fuaran.StreamStore.Bound/Fuaran.StreamStore.Bound.fsproj" />
+    <Project Path="src/Fuaran.StreamStore.Sqlite/Fuaran.StreamStore.Sqlite.fsproj" />
     <Project Path="src/Fuaran.StreamStore.Testing/Fuaran.StreamStore.Testing.fsproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Fuaran.StreamStore.Tests/Fuaran.StreamStore.Tests.fsproj" />
     <Project Path="tests/Fuaran.StreamStore.Tests/Node/Fuaran.StreamStore.Tests.Node.fsproj" />
+    <Project Path="tests/Fuaran.StreamStore.Sqlite.Tests/Fuaran.StreamStore.Sqlite.Tests.fsproj" />
   </Folder>
 </Solution>

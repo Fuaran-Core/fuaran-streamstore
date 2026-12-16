@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Fuaran.StreamStore.Sqlite: the SQLite store, the port's first durable store, taken from the UI host's SQLite sink
+    with the UI's record taken out of it. One database file holds every stream: a row's place, its two links and its
+    text body; the keys, the checkpoints and the feed's positions beside them; and a meta table that names the layout.
+    Every write is one immediate transaction; the connection handling (the busy timeout, write-ahead logging, telling
+    contention from failure) is the public `SqliteConnections` module. It references the port and Microsoft.Data.Sqlite
+    and nothing else (DECISIONS.md D1, D12). .NET only: it ships no fable/ sources.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <FuaranDotNetOnly>true</FuaranDotNetOnly>
+    <PackageId>Fuaran.StreamStore.Sqlite</PackageId>
+    <Description>Fuaran.StreamStore.Sqlite: the SQLite store for Fuaran.StreamStore. One database file holds every stream; each append compares the stream's head and writes its rows in one immediate transaction, so of several writers on one head, in one process or many, exactly one lands. Claims keyed append, checkpoints with compaction, the feed (positions assigned in commit order and never reused) and retire, and declares that it survives a restart. Contention past the busy timeout is a typed refusal, never a failure. .NET only; Microsoft.Data.Sqlite.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>fsharp;fuaran;stream;store;append-only;event-sourcing;sqlite</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="SqliteConnections.fs" />
+    <Compile Include="SqliteStore.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Fuaran.StreamStore/Fuaran.StreamStore.fsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+  </ItemGroup>
+</Project>

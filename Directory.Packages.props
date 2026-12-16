@@ -11,6 +11,9 @@
     <!-- The binding (Fuaran.StreamStore.Bound): Core's chain shape, walker and record line. The one package here that
          references Core. -->
     <PackageVersion Include="Fuaran.Core.OpStream" Version="$(FuaranCoreVersion)" />
+    <!-- The SQLite store (Fuaran.StreamStore.Sqlite), .NET only: Microsoft's ADO.NET provider, whose bundle carries the
+         native SQLite engine for each runtime. The one package here besides Core's that the libraries reference. -->
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.11" />
     <!-- TEST-ONLY. Fable.Core gives the Node runner its process exit code. -->
     <PackageVersion Include="Expecto" Version="10.2.3" />
     <PackageVersion Include="Fable.Core" Version="5.0.0" />

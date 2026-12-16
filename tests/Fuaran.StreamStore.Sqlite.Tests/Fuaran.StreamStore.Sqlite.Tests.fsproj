@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The SQLite store's suite, .NET only: the law kit over the store (one handle, and two handles on one file), the
+    store's own cases (layouts, contention, positions, text, callbacks), and the cases that start child processes of
+    this same executable (two processes racing one head, a process killed between a write and its answer). Expecto;
+    `pwsh ./run.ps1` runs it after the main suite. The Fable stage never reaches it.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Fuaran.StreamStore.Tests/Shared/Check.fs" Link="Check.fs" />
+    <Compile Include="Databases.fs" />
+    <Compile Include="Children.fs" />
+    <Compile Include="LawTests.fs" />
+    <Compile Include="StoreTests.fs" />
+    <Compile Include="ProcessTests.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Fuaran.StreamStore/Fuaran.StreamStore.fsproj" />
+    <ProjectReference Include="../../src/Fuaran.StreamStore.Sqlite/Fuaran.StreamStore.Sqlite.fsproj" />
+    <ProjectReference Include="../../src/Fuaran.StreamStore.Testing/Fuaran.StreamStore.Testing.fsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+    <PackageReference Include="Expecto" />
+  </ItemGroup>
+</Project>
