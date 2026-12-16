@@ -452,3 +452,30 @@ makes or removes a file; this is recorded as a known limit, not done here.
 journal store had none, and nothing asked for them here. The law kit passes over one handle on each directory, over two
 handles on one directory in one process, and, for the hold and durability laws, with every handle in a child process;
 the keyed, checkpoint and feed laws are skipped and named as skipped.
+
+## D14 — The memory store is the reference, proved against a model
+
+fuaran-core#872. The memory store is the reference store, and its behaviour is held to an F\* model,
+`proofs/StreamStoreModel.fst`, written from `MemoryModel` clause for clause: the same state, the same acts in the same
+order of tests, the same answers. Every other store answers to the law kit, and the model, wrapped as a store, passes
+the kit; so a law the model could not meet would be a defect of the law or of the model, never something to skip.
+
+**What is proved, and what is not.** The claims ladder, `proofs.json`, says it row by row. The model proves the six
+clauses of the reference (an append at the head lands every row in order; one at another head writes nothing and names
+the head held; a stored row never changes until a compaction or a retire removes it, over any sequence of acts; a key
+stores once and answers its first receipt again; a compaction keeps the head and the keys; the feed never serves a row
+behind a position it has served), and beside them that an act touches no other stream, that a refusal leaves the whole
+state equal, that a keyed append of no rows leaves its key fresh, that a key outlives a compaction and leaves with a
+retire, and that no feed position is given to a second row. That the shipped memory store is the model is tested, by a
+differential over generated sequences of acts on .NET and under Fable, never proved.
+
+**What the model leaves out.** Text is opaque: a stream's name, a key, a hash and a body are one type with equality and
+nothing else, and the order names are answered in is a parameter of one read. Places and positions are unbounded
+integers. Each map is a list. A hold and a restart are not modelled (the memory store claims neither), and concurrency
+is not modelled beyond each act being whole, which the store's lock gives and the kit's racing laws exercise.
+
+**How the leg is held.** The leg is the proof kit's custard leg, pinned by one release asset and its sha256
+(`proofs/proofs-kit.json`); the prover writes `proofs/oracle/`, which is held byte for byte and built as generated, so
+`Directory.Build.props` exempts that one project (`Custard`) from central package management and from packing, and
+holds its FSharp.Core to the repository's. No kit file is copied: `copies.json` declares none, by the kit's rule. The
+leg runs as `run.ps1`'s `proofs` stage and as its own CI job on Linux; a run without it names it as skipped.

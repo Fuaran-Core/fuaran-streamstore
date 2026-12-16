@@ -5,6 +5,10 @@ name: CI
 # suite, child processes included, so the native assets are shown loading on each; and both run the file store's suite,
 # whose hold is measured on each system's own locks (share modes on Windows, `flock` and `/proc/self/fd` on Linux).
 # No macOS runner: the file store's hold is not measured there, and nothing is claimed for it.
+#
+# The proof leg is a job of its own, on Linux, so the gate jobs pass -SkipProofs and print the stage as SKIPPED: the
+# leg downloads a pinned prover of some 200 MB and checks the model from a cold cache three times. Its cache is keyed on
+# the kit pin, which names the prover, so moving the pin moves the cache with no second edit.
 
 on:
   push:
@@ -40,4 +44,34 @@ jobs:
 
       - name: Gate
         shell: pwsh
-        run: ./run.ps1
+        run: ./run.ps1 -SkipProofs
+
+  proofs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      # The leg's Fable side runs the Fable oracle under Node, with the repository's `fable` tool.
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Restore tools
+        run: dotnet tool restore
+
+      - name: Cache the pinned F* release
+        uses: actions/cache@v4
+        with:
+          path: proofs/.fstar
+          key: fstar-${{ runner.os }}-${{ hashFiles('proofs/proofs-kit.json') }}
+
+      - name: Proof leg (./proofs/check.ps1 -Runs 3 -Strict)
+        shell: pwsh
+        run: ./proofs/check.ps1 -Runs 3 -Strict

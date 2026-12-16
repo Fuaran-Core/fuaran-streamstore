@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
     Check the Fuaran.StreamStore repository: tools, the publication boundary, formatting, build, the five packages and
-    the suites on .NET, and the shared suite under Fable.
+    the suites on .NET, the shared suite under Fable, and the proof leg.
 
 .DESCRIPTION
     Drop into this directory and run one command: `pwsh ./run.ps1`. Needs PowerShell 7, git, the .NET SDK that
@@ -29,7 +29,15 @@
                    artifacts/files-tests/ and are removed when it ends.
       6. fable     the shared cases under Fable: tests/Fuaran.StreamStore.Tests/Node transpiled with the repository's
                    `fable` tool (it compiles the three Fable-clean libraries from their sources, by project reference)
-                   and run under Node. The SQLite and file stores are .NET only and are not reached.
+                   and run under Node. The SQLite and file stores are .NET only and are not reached. The differential
+                   against the proved model and the law kit over it are among the shared cases.
+      7. proofs    the proof leg, pwsh ./proofs/check.ps1: the pinned kit checks the model of the store from a cold
+                   cache, holds the committed extraction byte for byte, builds the generated oracle project, runs the
+                   Fable oracle under Node, and runs the .NET host's Proofs.Oracle, Proofs.Laws and Proofs.Ladder
+                   families. It downloads the kit and the prover it pins on first use, each verified against its
+                   sha256. One run of the model by default; -ProofRuns 3 -Strict is the recorded form. A contributor
+                   without the prover, or offline, passes -SkipProofs: every other stage still runs, and the run names
+                   the proof stage as SKIPPED, on its own line and again at the end.
 
     Every stage seeds $global:LASTEXITCODE before it runs, so a stage that is skipped, or that runs no native command,
     cannot inherit another stage's verdict. A skipped stage reports SKIPPED, never PASS.
@@ -45,13 +53,30 @@
 
 .PARAMETER SkipFable
     Skip stage 6.
+
+.PARAMETER SkipProofs
+    Skip stage 7. CI runs the leg as a job of its own, on Linux, and passes it to the other jobs.
+
+.PARAMETER ProofRuns
+    How many cold runs of the model stage 7 makes (default 1).
+
+.PARAMETER Strict
+    Make an incomplete declaration in proofs/modules.json red in stage 7.
+
+.PARAMETER KitAsset
+    A local copy of the pinned kit asset for stage 7 to use instead of downloading it; it is held to the same sha256.
 #>
 [CmdletBinding()]
 param(
     [switch] $SkipFormat,
     [switch] $SkipBuild,
     [switch] $SkipTests,
-    [switch] $SkipFable
+    [switch] $SkipFable,
+    [switch] $SkipProofs,
+    [ValidateRange(1, 9)]
+    [int] $ProofRuns = 1,
+    [switch] $Strict,
+    [string] $KitAsset
 )
 
 $ErrorActionPreference = "Stop"
@@ -59,7 +84,11 @@ Set-Location $PSScriptRoot
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 function Write-Stage([string] $Name) { Write-Host "`n=== $Name ===" -ForegroundColor Cyan }
-function Write-Skip([string] $Name, [string] $Why) { Write-Host "`n=== ${Name}: SKIPPED ($Why) ===" -ForegroundColor Yellow }
+$skipped = [System.Collections.Generic.List[string]]::new()
+function Write-Skip([string] $Name, [string] $Why) {
+    $skipped.Add($Name)
+    Write-Host "`n=== ${Name}: SKIPPED ($Why) ===" -ForegroundColor Yellow
+}
 
 function Stop-OnFailure([string] $Name) {
     if ($global:LASTEXITCODE -ne 0) {
@@ -203,4 +232,23 @@ else {
     Stop-OnFailure "fable (the shared cases under Node)"
 }
 
-Write-Host "`nEvery stage that ran passed." -ForegroundColor Green
+# 7. proofs
+if ($SkipProofs) {
+    Write-Skip "proofs" "-SkipProofs"
+}
+else {
+    Write-Stage "proofs"
+    $legArgs = @("-Runs", $ProofRuns)
+    if ($Strict) { $legArgs += "-Strict" }
+    if ($KitAsset) { $legArgs += @("-KitAsset", $KitAsset) }
+    $global:LASTEXITCODE = 0
+    pwsh -NoProfile -File (Join-Path "proofs" "check.ps1") @legArgs
+    Stop-OnFailure "proofs"
+}
+
+if ($skipped.Count -gt 0) {
+    Write-Host "`nEvery stage that ran passed. SKIPPED, and not checked by this run: $($skipped -join ', ')." -ForegroundColor Yellow
+}
+else {
+    Write-Host "`nEvery stage passed." -ForegroundColor Green
+}

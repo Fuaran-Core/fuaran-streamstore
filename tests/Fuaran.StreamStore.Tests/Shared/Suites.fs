@@ -11,4 +11,6 @@ let shared: (string * Case list) list = [
     "Store", StoreTests.cases
     "Bound", BoundTests.cases
     "Kit", KitTests.cases
+    "Proofs.Oracle", ModelDifferential.cases
+    "Proofs.Laws", ModelLaws.cases
 ]

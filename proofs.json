@@ -1,0 +1,183 @@
+{
+  "kind": "proofs",
+  "subject": "Fuaran.StreamStore",
+  "$comment": "The repository's claims ladder, as data: what is PROVED, what is only TESTED, what is ASSUMED and what is POLICY, in the schema the proof kit's LADDER.md specifies. Each row says what it claims in `statement` and what it does NOT cover in `boundary`. Authored by hand; the Proofs.Ladder family in tests/Fuaran.StreamStore.Tests/Ladder.fs holds every row to the tree (a proved row's theorem and its supporting declarations are top-level declarations of the model it names, that model is on the roster, every lemma of a checked model is named by a row, a tested row's cases exist in its family, a file a row names exists), with a go-red fixture beside each clause. The prose stays a human act.",
+  "claims": [
+    {
+      "id": "stream-store-reference",
+      "level": "proved",
+      "statement": "The reference model of the stream store, the memory store's state and acts, proves, each clause its own theorem: an append at the stream's head whose rows sit at their places lands every row in order after the rows already held, answers the last row's head (the head itself for no rows, writing nothing), and gives each row the next feed position (append_at_head_lands); an append at any other head writes nothing and answers Stale naming the head the store holds (append_elsewhere_refused), and one whose first row out of place is named as Misplaced with the place it should have writes nothing (misplaced_refused); over ANY sequence of acts a stored row stays exactly as stored at its place until a compaction of its stream through that place or a retire of its stream removes it (stored_row_never_changes); the first keyed append under a fresh key with rows stores once, as the plain append would, recording the key with its receipt (keyed_stores_once), and over any later sequence that does not retire the stream, a keyed append under that key, at any head and with any rows, answers Duplicate with the first receipt and writes nothing (keyed_answers_first_receipt); a keyed append of no rows leaves its key fresh and the state equal (keyed_empty_leaves_key_fresh); a compaction keeps the stream's head and its keys, keeps exactly the rows above the place and the checkpoints at or above it, counts what it removed, and is refused writing nothing with no checkpoint at the place (compaction_keeps_head_and_keys, key_outlives_compaction); a retire leaves the stream reading as never appended, its keys gone (retire_empties_stream, key_leaves_with_retire); every act keeps every other stream's rows, head, keys, checkpoints and positions (act_keeps_others); every refusal leaves the whole state equal, the feed's counter included (refusal_keeps_state); on every reachable state, over any sequence of acts including compactions and retires, no feed position is given to a second row (positions_never_reused, wf_run); and the feed never serves a row behind a position it has served: after any sequence of acts, every row the feed holds that it did not hold when an entry was served lies at a later position (feed_never_behind).",
+      "boundary": "About the model, an act at a time: text of every kind is opaque, compared for equality only; places and positions are unbounded integers (places-and-positions-in-range); maps are lists answering as maps on reachable states. Hold, durability and concurrency are not modelled (hold-and-durability-not-modelled, one-act-at-a-time). That the shipped memory store is this model is tested, not proved (stream-store-differential), and that any other store keeps the kit's laws is the law kit's claim, not this row's.",
+      "phase": "fuaran-core#872",
+      "evidence": {
+        "theorem": "append_at_head_lands",
+        "supporting": [
+          "append_nil",
+          "append_assoc",
+          "mem_append",
+          "find_row_append",
+          "find_lane_drop",
+          "lane_of_with",
+          "lane_of_drop",
+          "land_spec",
+          "append_elsewhere_refused",
+          "rows_above_find",
+          "stored_row_step",
+          "stored_row_never_changes",
+          "keyed_duplicate_writes_nothing",
+          "keyed_stores_once",
+          "key_persists",
+          "key_persists_run",
+          "keyed_answers_first_receipt",
+          "keyed_empty_leaves_key_fresh",
+          "compaction_keeps_head_and_keys",
+          "key_outlives_compaction",
+          "retire_empties_stream",
+          "key_leaves_with_retire",
+          "act_keeps_others",
+          "refusal_keeps_state",
+          "misplaced_spec",
+          "misplaced_refused",
+          "ascending_lower",
+          "ascending_upper",
+          "ascending_append",
+          "ascending_mem",
+          "new_slots_ascending",
+          "drop_ascending",
+          "mem_drop",
+          "step_feed",
+          "last_monotone",
+          "step_fresh_positions",
+          "wf_empty",
+          "wf_step",
+          "wf_run",
+          "positions_never_reused",
+          "entries_ascending_lower",
+          "entries_ascending_mem",
+          "serve_spec",
+          "find_row_place",
+          "serve_from_feed",
+          "feed_read_ascends",
+          "feed_never_behind"
+        ],
+        "model": "proofs/StreamStoreModel.fst",
+        "prover": "proofs/proofs-kit.json"
+      }
+    },
+    {
+      "id": "stream-store-differential",
+      "level": "tested",
+      "statement": "The shipped memory store (MemoryStore.create) and the extracted model wrapped as a store answer every act of generated sequences alike, appends, keyed appends, checkpoint saves and compactions and retires over three streams whose names sort differently by ordinal and by culture, and after every act hold alike everything a caller can observe: the names, each stream's head, all its rows, a sampled range of them, its checkpoints and the latest at a sampled place, the whole feed and a sampled page of it. A tally holds that the sequences met every answer each act can give (an append landing rows or none, Stale and Misplaced, a keyed append appended or duplicate or refused, each checkpoint refusal, a compaction done or refused, a retire) and the reads that only compactions and retires make possible. A model broken on purpose fails it. On .NET and under Fable.",
+      "boundary": "Sampled, never all sequences: three seeds of 40 sequences of 40 acts. One act at a time, with nothing racing. The memory store only: the SQLite and file stores answer to the law kit, not to this differential.",
+      "phase": "fuaran-core#872",
+      "evidence": {
+        "family": "Proofs.Oracle",
+        "cases": [
+          "the extracted model and the memory store answer alike and hold alike, seed 20261216",
+          "the extracted model and the memory store answer alike and hold alike, seed 872",
+          "the extracted model and the memory store answer alike and hold alike, seed 31",
+          "the generated acts reach every answer of every act, and every read class",
+          "the differential fails a model broken on purpose (a Stale refusal naming the expected head)"
+        ],
+        "host": "tests/Fuaran.StreamStore.Tests/Shared/ModelDifferential.fs",
+        "model": "proofs/StreamStoreModel.fst",
+        "artifact": "proofs/oracle/StreamStoreModel.fs",
+        "seeds": [
+          "20261216",
+          "872",
+          "31"
+        ]
+      }
+    },
+    {
+      "id": "stream-store-laws",
+      "level": "tested",
+      "statement": "The law kit run over the extracted model wrapped as a store passes every law a volatile store without a hold can run: every law of the kit but the four hold laws and the restart law, by name, the racing laws included. A model broken on purpose (a Stale refusal naming the expected head, not the held one) fails the law named against it, so the run could have failed. On .NET and under Fable.",
+      "boundary": "The kit's laws are examples, not all inputs. The hold laws and the restart law do not run: the model has no hold and declares itself volatile (hold-and-durability-not-modelled). The racing laws run against the wrapper's lock, not against anything the model proves.",
+      "phase": "fuaran-core#872",
+      "evidence": {
+        "family": "Proofs.Laws",
+        "cases": [
+          "the extracted model passes every law of the kit but the hold laws and the restart law",
+          "the model broken on purpose fails: an append at a stale head writes nothing and names the head the store holds"
+        ],
+        "host": "tests/Fuaran.StreamStore.Tests/Shared/ModelLaws.fs",
+        "model": "proofs/StreamStoreModel.fst",
+        "artifact": "proofs/oracle/StreamStoreModel.fs"
+      }
+    },
+    {
+      "id": "ladder-holds-to-the-tree",
+      "level": "tested",
+      "statement": "This file is held to the tree: every proved row's theorem and supporting declarations are top-level declarations of a model on the proof leg's roster, every lemma of that model is named, every tested row's cases exist in its family, every assumed row states its assumption, class and what closes it, and every file a row names exists. Each clause has a go-red fixture.",
+      "boundary": "The prose of each row is not checked.",
+      "phase": "fuaran-core#872",
+      "evidence": {
+        "family": "Proofs.Ladder",
+        "cases": [
+          "Proofs.Ladder: proofs.json agrees with this tree",
+          "Proofs.Ladder go-red: a lemma no row names is refused"
+        ],
+        "host": "tests/Fuaran.StreamStore.Tests/Ladder.fs"
+      }
+    },
+    {
+      "id": "hold-and-durability-not-modelled",
+      "level": "assumed",
+      "statement": "The model has no hold and no restart: a store that claims a hold, or declares that it survives a restart, answers for those to the law kit alone.",
+      "boundary": "No proved row says anything about a hold or about what a store reads back after a restart.",
+      "phase": "fuaran-core#872",
+      "class": "domain-obligation",
+      "closes": "unscheduled",
+      "evidence": {
+        "assumption": "the hold laws and the restart law, run by the law kit over each store that claims them, are the whole of what is claimed about a hold and about durability"
+      }
+    },
+    {
+      "id": "one-act-at-a-time",
+      "level": "assumed",
+      "statement": "The model takes acts one at a time; a store takes each act whole, so that racing acts answer as some order of them would. The memory store does it under one lock.",
+      "boundary": "Not proved for any store. The kit's racing laws exercise it for each store that runs them; they sample, they do not prove.",
+      "phase": "fuaran-core#872",
+      "class": "model-bridge",
+      "closes": "unscheduled",
+      "evidence": {
+        "assumption": "every act of a store is atomic with respect to every other act on it"
+      }
+    },
+    {
+      "id": "places-and-positions-in-range",
+      "level": "assumed",
+      "statement": "The model's places and feed positions are unbounded integers; the shipped store's are a 32-bit place and a 64-bit position, and are read as the same numbers while they stay in range.",
+      "boundary": "A stream past 2147483647 rows, or a feed past the 64-bit range, is outside every proved row.",
+      "phase": "fuaran-core#872",
+      "class": "model-bridge",
+      "closes": "unscheduled",
+      "evidence": {
+        "assumption": "no stream's place passes the 32-bit range and no feed position passes the 64-bit range"
+      }
+    },
+    {
+      "id": "extractor-and-compiler-trusted",
+      "level": "assumed",
+      "statement": "The code the differential and the laws run is the extraction the prover wrote, held byte for byte to a fresh run; every proved row stands on the prover, its extractor, the F# compiler and, under Node, the F#-to-JavaScript compiler being correct.",
+      "boundary": "Nothing verifies that extraction or compilation preserves meaning; no row discharges it.",
+      "phase": "fuaran-core#872",
+      "class": "premise",
+      "closes": "permanent",
+      "evidence": {
+        "assumption": "the prover, its F# extraction and the compilers are correct"
+      }
+    },
+    {
+      "id": "memory-store-is-the-reference",
+      "level": "policy",
+      "statement": "The memory store is the reference store: the model is written from it clause for clause, and every other store answers to the law kit, which the model passes.",
+      "boundary": "A decision, recorded as D14. It does not make the model the specification of a store's errors beyond the two append refusals and the checkpoint refusals' messages the differential compares.",
+      "phase": "fuaran-core#872",
+      "evidence": {
+        "document": "DECISIONS.md"
+      }
+    }
+  ]
+}

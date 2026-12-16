@@ -1,11 +1,22 @@
 <Project>
   <PropertyGroup>
-    <!-- Central package versions (Directory.Packages.props) for every project of this repository. -->
-    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- Central package versions (Directory.Packages.props) for every project of this repository except the proof
+         oracle: proofs/oracle/Custard.fsproj is written by the prover and held byte for byte, so it carries its own
+         FSharp.Core reference and nothing here may inject into it. -->
+    <ManagePackageVersionsCentrally Condition="'$(MSBuildProjectName)' != 'Custard'">true</ManagePackageVersionsCentrally>
     <!-- The one FSharp.Core version of this repository, pinned in Directory.Packages.props: the version the published
-         Fuaran.Core.OpStream package the binding references depends on, so a consumer's closure holds one. -->
+         Fuaran.Core.OpStream package the binding references depends on, so a consumer's closure holds one. The line
+         after it holds the oracle's own implicit reference to the same version: without it the oracle takes the
+         FSharp.Core of whichever SDK builds it, which can rise above the test host that references it, and the restore
+         refuses that as a package downgrade. The generated project file is not touched. -->
     <FSharpCoreVersion>10.1.300</FSharpCoreVersion>
-    <!-- Warnings are errors in every project here; an incomplete match is one of them. -->
+    <FSharpCoreImplicitPackageVersion Condition="'$(MSBuildProjectName)' == 'Custard'">$(FSharpCoreVersion)</FSharpCoreImplicitPackageVersion>
+    <!-- The generated oracle is a test fixture, never a package: it ships nothing, so it is not packable. Set here
+         because its project file is held as generated. A package case holds it. -->
+    <IsPackable Condition="'$(MSBuildProjectName)' == 'Custard'">false</IsPackable>
+    <!-- Warnings are errors in every project here, the generated oracle included; an incomplete match is one of them.
+         The proof leg drops FS0025 from the oracle's #nowarn line, so a match the model leaves incomplete fails its
+         build rather than hiding. -->
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <WarningsAsErrors>$(WarningsAsErrors);FS0025</WarningsAsErrors>
     <WarnOn>3390;$(WarnOn)</WarnOn>

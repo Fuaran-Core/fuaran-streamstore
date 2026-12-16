@@ -5,3 +5,6 @@ artifacts/
 output/
 fable_modules/
 node_modules/
+# Written by the prover and held byte for byte by the proof leg (proofs/check.ps1); never formatted.
+proofs/oracle/
+tests/Fuaran.StreamStore.Tests/Fable/FStarCustard.fs

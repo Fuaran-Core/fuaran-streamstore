@@ -1,0 +1,39 @@
+{
+  "kind": "proofModules",
+  "subject": "Fuaran.StreamStore",
+  "$comment": "The proof leg's ROSTER, and the only one: proofs/check.ps1 reads the modules it checks from this array, in its order, so a model follows every module it opens; on the custard leg the order is also part of the committed oracle's bytes. Each entry's `kind` is `extracted` (checked, extracted to proofs/oracle/, diffed) or `proofOnly` (checked only), and `opens` lists the registered modules its code references. What the leg COSTS, per module: every green CHECK line prints the module's measured seconds beside `budgetSeconds`, and an overshoot is a recorded COST finding, never a red leg. How the leg reads every number here is stated once, in the kit engine's header. This is NOT proofs.json: a wall-clock budget is a claim at none of the ladder's levels.",
+  "seeding": {
+    "rule": "budgetSeconds = max(2 x the slowest observed cold-cache run, minimumBudgetSeconds), rounded up to the next 10s.",
+    "toleranceFactor": 2,
+    "minimumBudgetSeconds": 20,
+    "$comment": "The tolerance is applied ONCE, here, when a number is seeded; the leg multiplies nothing. Seeded from the slowest cold run observed on the development machine during Phase 872, with --quake 3; the model checks in well under the floor, so its budget is the floor."
+  },
+  "cachedRead": {
+    "rule": "thresholdSeconds = about twice the slowest CACHED read you measure on the pinned prover; appliesFromFastestSeconds = three times the threshold.",
+    "thresholdSeconds": 1.0,
+    "appliesFromFastestSeconds": 3,
+    "$comment": "The kit template's numbers, kept; re-seed from a measured cached read when the model's cold check moves well past the appliesFrom floor."
+  },
+  "contentionSeeding": {
+    "rule": "threshold = a number above the median ratio of a measured QUIET pass on the SLOWEST machine that runs this leg, and at or below the median ratio of the contention worth naming.",
+    "threshold": 0.8,
+    "minimumSamples": 3,
+    "minimumSeconds": 5,
+    "quietFactor": "not yet measured: one module cannot contribute the three samples a label needs",
+    "quietPhase": "fuaran-core#872",
+    "$comment": "The kit template's numbers, kept until this leg has enough modules for a label to mean anything."
+  },
+  "modules": [
+    {
+      "module": "StreamStoreModel",
+      "kind": "extracted",
+      "opens": [],
+      "budgetSeconds": 20,
+      "measuredSeconds": 6,
+      "fastestSeconds": 5,
+      "fastestPhase": "fuaran-core#872",
+      "phase": "fuaran-core#872",
+      "note": "The memory store's pure model: lanes by stream, the feed by position and the position counter, each map a list; the base acts, keyed append, checkpoints with compaction, the feed and retire; acts one at a time (step, run) and the invariant on reachable states (wf). List and lane lemmas by structural induction, the sequence theorems by induction on the acts; fuel 1 throughout, fuel 2 where an append's fold or the misplaced row unfolds twice."
+    }
+  ]
+}

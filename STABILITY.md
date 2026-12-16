@@ -56,6 +56,10 @@ A draft: not yet tagged or published. The first cut, by fuaran-core#869. It hold
 Dependencies: FSharp.Core 10.1.300; the binding adds Fuaran.Core.OpStream 0.48.0; the SQLite store adds
 Microsoft.Data.Sqlite 10.0.11; the file store adds nothing but the port.
 
+The memory store's behaviour is proved against a model by fuaran-core#872 (`proofs/`, `proofs.json`, DECISIONS D14).
+That adds no package and changes no public surface: the model, its extraction and the differential are test code, and
+the generated oracle project is never packed.
+
 ## The file store's form
 
 The form every `Fuaran.StreamStore.Files` 0.1.0 directory is in, stated so that a reader or writer can be written from

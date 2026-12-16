@@ -6,6 +6,7 @@
 module Fuaran.StreamStore.Tests.PackageTests
 
 open System
+open System.Diagnostics
 open System.IO
 open System.IO.Compression
 open System.Reflection
@@ -69,6 +70,37 @@ let private nuspec (id: string) : XDocument =
     XDocument.Load stream
 
 /// Every dependency the nuspec declares, as `(id, version)`, in any target group.
+/// A property of a project as MSBuild evaluates it, read by `dotnet msbuild -getProperty` from the repository root, so
+/// the SDK `global.json` pins evaluates it with `Directory.Build.props` applied. The test host's own MSBuild variables
+/// are not handed down.
+let private evaluated (project: string) (property: string) : string =
+    let start =
+        ProcessStartInfo(
+            "dotnet",
+            $"msbuild \"{project}\" -nologo -getProperty:{property}",
+            WorkingDirectory = root.Value.FullName,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        )
+
+    for key in List.ofSeq start.Environment.Keys do
+        if key.StartsWith("MSBuild", StringComparison.OrdinalIgnoreCase) then
+            start.Environment.Remove key |> ignore
+
+    match Process.Start start with
+    | null -> failwith $"dotnet msbuild did not start evaluating {project}"
+    | run ->
+        use run = run
+        let output = run.StandardOutput.ReadToEnd()
+        run.StandardError.ReadToEnd() |> ignore
+        run.WaitForExit()
+
+        if run.ExitCode <> 0 then
+            failwith $"dotnet msbuild exited {run.ExitCode} evaluating {project}: {output}"
+
+        output.Trim()
+
 let private dependencies (id: string) : Set<string * string> =
     (nuspec id).Descendants()
     |> Seq.filter (fun e -> e.Name.LocalName = "dependency")
@@ -156,6 +188,20 @@ let cases: Case list = [
             "the packages"
             (packages () |> List.map (fun (id, _) -> $"{id}.{version ()}.nupkg") |> List.sort)
             packed
+
+    case "the generated oracle project is not packable, and holds its FSharp.Core to the repository's"
+    <| fun expect ->
+        let oracle = Path.Combine("proofs", "oracle", "Custard.fsproj")
+        equal expect "IsPackable of the oracle" "false" (evaluated oracle "IsPackable")
+
+        equal
+            expect
+            "the oracle's FSharp.Core"
+            (evaluated oracle "FSharpCoreVersion")
+            (evaluated oracle "FSharpCoreImplicitPackageVersion")
+
+        let port = Path.Combine("src", "Fuaran.StreamStore", "Fuaran.StreamStore.fsproj")
+        equal expect "IsPackable of the port" "true" (evaluated port "IsPackable")
 
     case "no source answers differently on the two hosts: no conditional compilation in src/"
     <| fun expect ->

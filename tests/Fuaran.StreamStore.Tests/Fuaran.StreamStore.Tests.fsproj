@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    The test host on .NET: the shared cases (Shared/, which Node/ runs under Fable too) and the package cases, which
-    read the nupkgs the gate's pack stage writes to artifacts/pack/ and fail when they are absent. Expecto;
-    `pwsh ./run.ps1` packs, then runs it.
+    The test host on .NET: the shared cases (Shared/, which Node/ runs under Fable too), the package cases, which
+    read the nupkgs the gate's pack stage writes to artifacts/pack/ and fail when they are absent, and the claims
+    ladder (Ladder.fs), which reads the tree. The extracted model comes from the proof oracle's own project, which the
+    prover writes (proofs/oracle/); under Fable the Node runner compiles the same extracted file. Expecto;
+    `pwsh ./run.ps1` packs, then runs it, and the proof leg (proofs/check.ps1) runs its families by name.
 -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -18,8 +20,12 @@
     <Compile Include="Shared/BoundTests.fs" />
     <Compile Include="Shared/Stores.fs" />
     <Compile Include="Shared/KitTests.fs" />
+    <Compile Include="Shared/ModelStore.fs" />
+    <Compile Include="Shared/ModelDifferential.fs" />
+    <Compile Include="Shared/ModelLaws.fs" />
     <Compile Include="Shared/Suites.fs" />
     <Compile Include="PackageTests.fs" />
+    <Compile Include="Ladder.fs" />
     <Compile Include="ConcurrencyTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
@@ -27,6 +33,7 @@
     <ProjectReference Include="../../src/Fuaran.StreamStore/Fuaran.StreamStore.fsproj" />
     <ProjectReference Include="../../src/Fuaran.StreamStore.Bound/Fuaran.StreamStore.Bound.fsproj" />
     <ProjectReference Include="../../src/Fuaran.StreamStore.Testing/Fuaran.StreamStore.Testing.fsproj" />
+    <ProjectReference Include="../../proofs/oracle/Custard.fsproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FSharp.Core" />

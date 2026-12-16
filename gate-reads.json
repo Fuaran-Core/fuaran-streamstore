@@ -1,6 +1,6 @@
 {
   "kind": "gateReads",
-  "_": "What this repository's gate reads and builds. The gate is verify.ps1, a pass-through to run.ps1: tool restore, the publication-boundary sweep, a Fantomas check over src/ and tests/, the build of the solution, the five packages packed to artifacts/pack/ and the three Expecto suites (the main suite, whose package cases read those nupkgs and the MSBuild files, and the SQLite store's and the file store's suites, each of which starts child processes of itself), and the shared suite transpiled by Fable and run under Node. The boundary sweep reads every tracked file and every untracked file git does not ignore, so `reads` claims every file (`**`) and nothing is gate-inert. `builds` names the solution and the nine projects it holds; the Fable stage transpiles the Node project, which reaches the three Fable-clean libraries by project reference and never the SQLite or file store.",
+  "_": "What this repository's gate reads and builds. The gate is verify.ps1, a pass-through to run.ps1: tool restore, the publication-boundary sweep, a Fantomas check over src/ and tests/, the build of the solution, the five packages packed to artifacts/pack/ and the three Expecto suites (the main suite, whose package cases read those nupkgs and the MSBuild files and whose ladder cases read proofs.json and the model, and the SQLite store's and the file store's suites, each of which starts child processes of itself), the shared suite transpiled by Fable and run under Node, and the proof leg (proofs/check.ps1: the pinned kit and prover check proofs/StreamStoreModel.fst, hold proofs/oracle/ and the Fable stand-in byte for byte to a fresh extraction, build the generated oracle project, transpile and run the Fable oracle under Node, and run the main suite's Proofs.Oracle, Proofs.Laws and Proofs.Ladder families). The boundary sweep reads every tracked file and every untracked file git does not ignore, so `reads` claims every file (`**`) and nothing is gate-inert. `builds` names the solution and the eleven projects it holds; the Fable stage transpiles the Node project, which reaches the three Fable-clean libraries by project reference and never the SQLite or file store, and the proof leg transpiles the Fable oracle project, which reaches no project at all.",
   "reads": [
     "**"
   ],
@@ -12,7 +12,9 @@
     "src/Fuaran.StreamStore.Files/Fuaran.StreamStore.Files.fsproj",
     "src/Fuaran.StreamStore.Sqlite/Fuaran.StreamStore.Sqlite.fsproj",
     "src/Fuaran.StreamStore.Testing/Fuaran.StreamStore.Testing.fsproj",
+    "proofs/oracle/Custard.fsproj",
     "tests/Fuaran.StreamStore.Tests/Fuaran.StreamStore.Tests.fsproj",
+    "tests/Fuaran.StreamStore.Tests/Fable/Fuaran.StreamStore.Tests.Fable.fsproj",
     "tests/Fuaran.StreamStore.Tests/Node/Fuaran.StreamStore.Tests.Node.fsproj",
     "tests/Fuaran.StreamStore.Sqlite.Tests/Fuaran.StreamStore.Sqlite.Tests.fsproj",
     "tests/Fuaran.StreamStore.Files.Tests/Fuaran.StreamStore.Files.Tests.fsproj"
