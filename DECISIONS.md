@@ -165,7 +165,12 @@ and each fails the law named against it; a case fails when a law has no broken s
   one step, keeping the head and the stream's name. Compaction with no checkpoint there is refused, because rows
   removed without one could not be rebuilt.
 - **Keys** outlive compaction (a retried keyed append must still answer its receipt), and leave with a retired stream.
-  They are each stream's own.
+  They are each stream's own. **A keyed append of no rows** under a fresh key is decided by the head alone, as an empty
+  append is: at the head it answers `Appended` with the head, writes nothing and records no key; anywhere else it is
+  `Stale`. Nothing landed for the key to name, so a later call under it with rows is still its first. This follows
+  Core's keyed batch (fuaran-core#867, its D317 item 5), so a binding over Core and a store answer the same; the first
+  cut recorded the key, and fuaran-core#870 corrected it with a law and its broken store. A key already recorded
+  answers `Duplicate` whatever the rows.
 - **The feed** serves every row of every stream, once, in the order the appends landed, numbered by an `int64`
   position that is never given out twice and never served behind a served position. Rows a compaction or a retire
   removed leave the feed.

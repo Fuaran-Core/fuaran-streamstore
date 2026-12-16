@@ -297,6 +297,36 @@ module Laws =
             e.Equal("the key at the true head", Ok(KeyedOutcome.Appended(Rows.headAfter h1 rows)), landed)
         })
 
+    let keyedEmptyLeavesKeyFresh =
+        simple
+            "a keyed append of no rows is decided by the head alone, writes nothing and leaves its key fresh"
+            [ Capability.Keyed ]
+            (fun e store -> async {
+                let! onEmpty = Act.keyed store "alpha" "k" Head.empty []
+                e.Equal("no rows under a fresh key on an empty stream", Ok(KeyedOutcome.Appended Head.empty), onEmpty)
+                let! names = Act.names store
+                e.Equal("the names", [], names)
+                let first = Rows.count Head.empty "a" 2
+                let! h2 = Act.append store "alpha" Head.empty first
+                let! atHead = Act.keyed store "alpha" "k" h2 []
+                e.Equal("no rows under the key at the head", Ok(KeyedOutcome.Appended h2), atHead)
+                let! stale = Act.keyed store "alpha" "k" Head.empty []
+                e.Equal("no rows under the key at a stale head", Error(AppendRefusal.Stale(Head.empty, h2)), stale)
+                let rows = Rows.count h2 "a" 1
+                let! landed = Act.keyed store "alpha" "k" h2 rows
+                e.Equal("the key's first rows", Ok(KeyedOutcome.Appended(Rows.headAfter h2 rows)), landed)
+                let! again = Act.keyed store "alpha" "k" (Rows.headAfter h2 rows) []
+
+                e.Equal(
+                    "no rows under the key once it has landed",
+                    Ok(KeyedOutcome.Duplicate(Rows.headAfter h2 rows)),
+                    again
+                )
+
+                let! all = Act.all store "alpha"
+                e.Equal("the rows", first @ rows, all)
+            })
+
     let keysPerStream =
         simple "keys are the stream's own" [ Capability.Keyed ] (fun e store -> async {
             let a = Rows.count Head.empty "a" 1
@@ -978,6 +1008,7 @@ module Laws =
         racingAppends
         keyedOnce
         keyedRefusedRecordsNoKey
+        keyedEmptyLeavesKeyFresh
         keysPerStream
         keysOutliveCompaction
         keysLeaveWithRetire

@@ -117,6 +117,10 @@ module internal MemoryModel =
         : Result<Memory * KeyedOutcome, AppendRefusal> =
         match (lane m stream).Keys |> Map.tryFind key with
         | Some receipt -> Ok(m, KeyedOutcome.Duplicate receipt)
+        // No rows: decided by the head alone, nothing lands, and the key stays fresh (DECISIONS.md D10).
+        | None when List.isEmpty rows ->
+            append m stream expected rows
+            |> Result.map (fun (m', head) -> m', KeyedOutcome.Appended head)
         | None ->
             append m stream expected rows
             |> Result.map (fun (m', receipt) ->

@@ -15,7 +15,9 @@ type Keyed = {
     /// Append rows to a stream under a key, as `Streams.Append` does. The first call for a `(stream, key)` that writes
     /// answers `Appended` with the new head. Every later call for that key writes nothing and answers `Duplicate` with
     /// the first call's receipt, whatever its head and rows say: a retry is known by its key. A refused call records
-    /// no key. Keys outlive compaction, and leave with their stream when it is retired.
+    /// no key. A call with no rows under a fresh key is decided by the head alone, as an empty `Streams.Append` is: at
+    /// the head it answers `Appended` with the head, writes nothing and records no key, since nothing landed for the key
+    /// to name; anywhere else it is `Stale`. Keys outlive compaction, and leave with their stream when it is retired.
     Append: string -> string -> Head -> Row list -> Reply<Result<KeyedOutcome, AppendRefusal>>
 }
 

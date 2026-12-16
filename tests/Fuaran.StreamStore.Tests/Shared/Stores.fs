@@ -485,6 +485,10 @@ let broken: (string * Subject) list =
         "a keyed append the store refuses records no key",
         memory "a refused keyed append records its key" (breakStore (ownKeys scoped forgetStream forgetStream true))
 
+        // `ownKeys` records a key on every append that answers Ok, the empty one at the head included.
+        "a keyed append of no rows is decided by the head alone, writes nothing and leaves its key fresh",
+        memory "a keyed append of no rows records its key" (breakStore (ownKeys scoped keep forgetStream false))
+
         "keys are the stream's own",
         memory "keys are shared by every stream" (breakStore (ownKeys (fun _ key -> key) keep keep false))
 
