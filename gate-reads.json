@@ -1,0 +1,17 @@
+{
+  "kind": "gateReads",
+  "_": "What this repository's gate reads and builds. The gate is verify.ps1, a pass-through to run.ps1: tool restore, the publication-boundary sweep, a Fantomas check over src/ and tests/, the build of the solution, the three packages packed to artifacts/pack/ and the Expecto suite (whose package cases read those nupkgs and the MSBuild files), and the shared suite transpiled by Fable and run under Node. The boundary sweep reads every tracked file and every untracked file git does not ignore, so `reads` claims every file (`**`) and nothing is gate-inert. `builds` names the solution and the five projects it holds; the Fable stage transpiles the Node project, which reaches the three libraries by project reference.",
+  "reads": [
+    "**"
+  ],
+  "notRead": [],
+  "builds": [
+    "Fuaran.StreamStore.slnx",
+    "src/Fuaran.StreamStore/Fuaran.StreamStore.fsproj",
+    "src/Fuaran.StreamStore.Bound/Fuaran.StreamStore.Bound.fsproj",
+    "src/Fuaran.StreamStore.Testing/Fuaran.StreamStore.Testing.fsproj",
+    "tests/Fuaran.StreamStore.Tests/Fuaran.StreamStore.Tests.fsproj",
+    "tests/Fuaran.StreamStore.Tests/Node/Fuaran.StreamStore.Tests.Node.fsproj"
+  ],
+  "notBuilt": []
+}

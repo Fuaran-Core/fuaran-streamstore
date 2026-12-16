@@ -1,0 +1,157 @@
+# Decisions
+
+The design decisions of `Fuaran.StreamStore`, each with what it rules out. Numbered in the order they were taken; a
+later decision that changes an earlier one says so, and the earlier one is marked as amended. The source cites these
+by number.
+
+## D1 — Three packages, and the name
+
+`Fuaran.StreamStore` is the port: FSharp.Core and nothing else, so a store of any kind (memory, file, database,
+browser storage, a remote service) can be written against it without taking a dependency on the chain it stores.
+`Fuaran.StreamStore.Bound` is the binding, the one package that knows a chained record kind, and the only one that
+references `Fuaran.Core.OpStream`. `Fuaran.StreamStore.Testing` is the law kit, depending on the port alone, so a store
+in another repository runs it from its own test project without the binding.
+
+The name says what the port holds: named streams, appended to. It is not an event store (a row is not an event to the
+store, and the store reads no body), not a journal (the binding's records may be one, the rows are not), and not a log
+(a log appends without a guard).
+
+All three run on .NET and under Fable. Each ships its sources and project file under `fable/`; no source compiles
+conditionally, so no host answers differently. The package cases hold the dependency sets exactly and the sources
+shipped.
+
+## D2 — The store is opaque; a capability is data attached to it
+
+`StreamStore` is a sealed type with no public constructor, field or member. `StreamStore.create` makes one from a
+`Streams`, the record of the five base acts; `StreamStore.withKeyed`, `.withCheckpoints`, `.withFeed`, `.withHold` and
+`.withRetire` attach a capability, each a record of functions; `StreamStore.keyed` and the rest answer it as an option.
+
+A capability is data, not an interface a store implements, for three reasons. A store that claims nothing more is the
+base record alone, with no stubs to write. A capability added later is additive: a new internal slot, a new `with…`
+function and a new accessor, and no existing store or caller changes; an interface gaining a member, or a record of
+capabilities gaining a field, would break every store. And it holds under Fable, where an interface cannot be
+type-tested, so "does this store also implement X" cannot be asked of an object.
+
+`Streams` itself is frozen at 1.0: a store grows by capabilities, never by a field there. A package case holds its five
+fields by name and the store's type showing nothing.
+
+## D3 — A row is a place, two links and a text body
+
+`Row = { Seq; Prev; Hash; Body }`. `Seq` is the row's place, numbered from 1; `Prev` and `Hash` are the two links a
+chained record carries; `Body` is the record's text. The store reads none of them but `Seq`, which it checks is the
+next place, and keeps all four as given.
+
+The body is text, not bytes: every record kind the port was cut for is text (a JSONL line, a JSON payload), and a text
+body keeps the port portable to Fable and to browser storage without a byte encoding at every call. It is **any** text,
+byte for byte: line feeds, carriage returns, tabs, NUL and non-ASCII characters included. A store whose medium reserves
+a character (a line-delimited file reserves the line feed) escapes it on the way in and out; no caller does. A law holds
+a body full of them.
+
+## D4 — The head is the guard, and an append lands every row or none
+
+`Head = { Seq; Hash }`: the stream's last row's place and hash. `Head.empty` (`{ Seq = 0; Hash = "" }`) is the head of
+a stream never appended. An append names the head it expects; a store whose stream is at another head refuses with
+`Stale(expected, actual)`, writing nothing, and names the head it holds, so a caller can rebuild its rows without a
+second read. Both fields are compared: a head at the right place with another hash is stale.
+
+**`Misplaced` departs from the plan the port was cut from**, which named three refusals. A guard on the head alone
+says nothing of the rows offered; a store that took rows numbered from anywhere would hold a stream whose places do not
+follow, and a later read could not tell. So the rows of an append are numbered from `expected.Seq + 1`, one after
+another, and a row that is not at its place refuses the whole append with `Misplaced(expected, actual)`. Every refusal
+leaves the stream exactly as it was: every row lands, or none.
+
+Places are numbered from 1 so that `Head.empty` is place 0 and a stream's head sequence is its row count before any
+compaction. A Core op record's place is zero-based: the binding stores the record at place `n` as the row at `n + 1`,
+and a non-empty head's `Seq` is then exactly Core's anchor sequence for the next record. The store holds no genesis:
+`Head.empty` is not a hash anyone computed, and the binding maps it to its own anchor (D6).
+
+An empty append at the head writes nothing and answers the head. `Held` is a hold's refusal (D10); `Unavailable` is a
+store that could not act.
+
+## D5 — An act answers through a callback
+
+Every act returns a `Reply<'a>`, `('a -> unit) -> unit`: a function given the callback that takes its answer. It is
+neither `Async` nor a task, because a store under Fable over browser storage answers in a later turn of the event loop,
+a memory store answers at once, and a port that returned `Async` would make every synchronous caller of a synchronous
+store pay for a scheduler, while a port that returned values could not be implemented over storage that answers later.
+
+An act's reply does its work when it is given its callback, not when the act is called: a reply that is never asked
+for writes nothing, and a reply asked for twice acts twice. Two adapters sit beside it, named so no caller's module is
+shadowed: `Reply.tryNow`, the synchronous one, answers `Some` when the store answered before the act returned and
+`None` when it will answer later, never waiting; `Reply.toAsync` and `Reply.ofAsync` go to and from `Async`. Neither
+waits by blocking, so both behave the same on the two hosts.
+
+## D6 — The chain is the binding's to check, not the store's
+
+The store checks no hash and no link: a law holds that it keeps the links it is given, even ones that do not link.
+Checking a chain needs its hash function, its genesis and its record shape, which belong to the record kind, and a
+store that checked would either know every record kind or check one and refuse the rest.
+
+`Fuaran.StreamStore.Bound` checks it, with `Fuaran.Core.OpStream`'s own walker, `ChainShape.walk`, so the rule is
+written once. A `Binding<'R>` is the record kind's `ChainShape`, its hash, its `Anchor` (the genesis an empty stream
+hangs from, by the stream's name), its `Encode` and `Decode`, and how hard to check: `Admission` on append (`Full`, or
+`Off` for a caller writing what the walk would refuse) and `LoadVerification` on read (`Full`, `Tail n`, or `Off`).
+`Bound.append` walks the run from the expected head before the store sees it, then makes one store append.
+`Bound.read` decodes the window, refuses a record whose place or links are not its row's, and walks it from the
+binding's anchor when the window starts at place 1, otherwise from the first row's own link, so a window above a
+compaction is still walked.
+
+**`Decode` takes the whole row, which departs from the plan's `string -> 'R`.** A record kind whose stored text leaves
+its place and its previous link implicit (a journal line that is a digest and a payload, chained from a genesis bound
+to its run, whose place is its line number) cannot rebuild its record from the body alone. Given the row, it takes them
+from the row; the binding then checks the record it decoded agrees with the row, so a kind that does carry its own
+place and links cannot be stored out of step with them. A shared case binds such a kind and reads the same rows under
+another name as a broken link from another genesis.
+
+## D7 — An op stream binds by its own record lines
+
+`Bound.ofStream` binds a `Fuaran.Core.OpStream` stream: the shape is `ChainShape.records`, the hash the stream's own,
+the anchor `Anchor.genesis` of its configuration, and a record's body its own JSONL line, written by `Jsonl.tryWrite`
+and read by `Jsonl.read`. A stream's row bodies, joined by line feeds, are therefore the stream's file, and
+`Jsonl.readVerified` reads them as one: a shared case holds it.
+
+## D8 — The memory store is a pure model in one cell
+
+`MemoryStore.create` keeps one immutable model in one reference cell, and every act is a pure function of the model
+and its arguments, answering at once. It is the same code on both hosts. It claims `Keyed`, `Checkpoints`, `Feed` and
+`Retire`, declares itself `Volatile`, and claims no `Hold`: one process holds a memory store, so a hold would have
+nothing to refuse. Two memory stores share nothing. It passes every law it claims, on both hosts.
+
+## D9 — The law kit is plain functions, and a law can fail
+
+`Fuaran.StreamStore.Testing` is a list of laws, `Laws.all`, each a name, the capabilities it needs, and a check from a
+`Subject` (a store's name, how to make a fresh one, and optionally how to reopen it, open a rival process's handle on
+it, and end a process without releasing) to an `Async<Verdict>`. A store runs it with one call, `Laws.run subject`,
+from any test framework on either host; the kit references no test framework. A law needing a capability the store does
+not claim is `Skipped`, named in the report, and never counted as a pass; `Report.ran`, `.skipped` and `.failed` say
+which. A law that raises is `Failed`, with what it had found before it stopped.
+
+The laws are `Async` because a store may answer later (D5): a kit that read answers at once could not hold such a
+store.
+
+Every law is shown able to fail: the suite holds a broken store for each law, a memory store with one act made wrong,
+and each fails the law named against it; a case fails when a law has no broken store named against it.
+
+## D10 — Checkpoints, compaction, the feed, the hold and retire
+
+- **Checkpoints** carry the place, the hash of the row they stand at, and a body (the state as of that row). One may be
+  saved at any place from 0 to the head of a stream with rows, once; `Latest` answers the highest at or below a place.
+- **Compaction** needs a checkpoint at its place, and removes the rows at or below it and the checkpoints below it, in
+  one step, keeping the head and the stream's name. Compaction with no checkpoint there is refused, because rows
+  removed without one could not be rebuilt.
+- **Keys** outlive compaction (a retried keyed append must still answer its receipt), and leave with a retired stream.
+  They are each stream's own.
+- **The feed** serves every row of every stream, once, in the order the appends landed, numbered by an `int64`
+  position that is never given out twice and never served behind a served position. Rows a compaction or a retire
+  removed leave the feed.
+- **A hold** is on one stream, refusing another process's appends with `Held` and its reads with an error, until it is
+  released or its process ends.
+- **Retire** removes a stream whole: rows, checkpoints, keys and its name. A retired stream reads as one never
+  appended; retiring a stream never appended answers `Ok`.
+
+## D11 — Durability is declared, and a declaration is held
+
+`Durability` is `Volatile` or `SurvivesRestart`. A store that declares `SurvivesRestart` must give the kit a `Reopen`,
+and the durability law reopens it and reads back every stream, checkpoint, key and feed position as it was left. A
+store that declares it and gives no `Reopen` fails the law rather than skipping it, so a declaration cannot go
+unexamined.

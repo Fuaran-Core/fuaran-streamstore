@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The test host on .NET: the shared cases (Shared/, which Node/ runs under Fable too) and the package cases, which
+    read the nupkgs the gate's pack stage writes to artifacts/pack/ and fail when they are absent. Expecto;
+    `pwsh ./run.ps1` packs, then runs it.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Shared/: host-neutral, compiled by the Node runner too. -->
+    <Compile Include="Shared/Check.fs" />
+    <Compile Include="Shared/ReplyTests.fs" />
+    <Compile Include="Shared/StoreTests.fs" />
+    <Compile Include="Shared/BoundTests.fs" />
+    <Compile Include="Shared/Stores.fs" />
+    <Compile Include="Shared/KitTests.fs" />
+    <Compile Include="Shared/Suites.fs" />
+    <Compile Include="PackageTests.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Fuaran.StreamStore/Fuaran.StreamStore.fsproj" />
+    <ProjectReference Include="../../src/Fuaran.StreamStore.Bound/Fuaran.StreamStore.Bound.fsproj" />
+    <ProjectReference Include="../../src/Fuaran.StreamStore.Testing/Fuaran.StreamStore.Testing.fsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+    <PackageReference Include="Expecto" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,72 @@
+{
+  "kind": "publicationBoundary",
+  "$comment": "The vocabulary no file of this repository may carry, swept by run.ps1's boundary stage over every tracked file and every untracked file git does not ignore. This repository is public: a reader outside it can look up a public package, a public specification and a phase number, and cannot look up anything else, so a reference to a private neighbour (a project, a tool, a script, the operator command surface, the word for the wider ecosystem they live in) tells them a private layer exists and what it is called. Every rule is a case-insensitive .NET regular expression applied to one line at a time, word-bounded wherever the term has an ordinary-English collision. `example` is a line the rule must flag: a rule whose pattern does not match its own example fails the stage, so a rule can never be edited into silence. Phase citations (`Phase 769`, `fuaran-core#769`) are deliberately not banned: a number is not vocabulary, and it is what ties a change to its record. This file is the one file the sweep skips, because it necessarily spells out every rule.",
+  "rules": [
+    {
+      "id": "strategy-project",
+      "pattern": "\\bDiametrical\\b(?! Ltd\\b)",
+      "say": "names a private strategy project; only the copyright holder's registered name (which the licence and the package metadata carry) is held",
+      "example": "see the Diametrical strategy documents"
+    },
+    {
+      "id": "product-family",
+      "pattern": "\\bToolUp\\b|\\bforge\\b",
+      "say": "names a product outside this repository; say \"a downstream consumer\"",
+      "example": "the copy in forge's store tier"
+    },
+    {
+      "id": "private-plane",
+      "pattern": "\\bFuaran[-.](Build|Roadmap|Dispatch|Judge|Witness|App)\\b",
+      "say": "names a component of a wider private system",
+      "example": "driven by Fuaran-Dispatch"
+    },
+    {
+      "id": "private-tool",
+      "pattern": "\\broadmapctl\\b|\\bfuaran-build\\b",
+      "say": "names a private tool; describe the check instead",
+      "example": "then run roadmapctl copies"
+    },
+    {
+      "id": "private-roadmap-side",
+      "pattern": "\\broadmap-engine\\b",
+      "say": "names a private roadmap side; cite the change by its own number",
+      "example": "tracked as roadmap-engine#1"
+    },
+    {
+      "id": "operator-commands",
+      "pattern": "\\b(?-i:Refine Roadmap|Accept suggestions|Suggest features|Prompt next|Make it so|Sync All)\\b",
+      "say": "names an operator command surface this repository is not driven by (matched case-sensitively: these are capitalised names, and the plain English phrase is not one)",
+      "example": "run Refine Roadmap first"
+    },
+    {
+      "id": "private-project",
+      "pattern": "\\bcookbook\\b|\\beval-suite\\b|\\borchestrator-demo\\b|Fuaran\\.UI\\.Orchestration",
+      "say": "names a private neighbouring project or package",
+      "example": "measured by the cookbook"
+    },
+    {
+      "id": "work-scheduling",
+      "pattern": "\\bcampaigns?\\b|\\bdispatch (take|fold|gate)\\b",
+      "say": "names the private work-scheduling vocabulary this repository is not driven by",
+      "example": "landed in a campaign"
+    },
+    {
+      "id": "private-script",
+      "pattern": "\\bpack-all\\.ps1\\b|\\binit\\.ps1\\b|\\bpull-all\\.ps1\\b|\\bpush-all\\.ps1\\b|\\bcheck-roadmaps\\.ps1\\b",
+      "say": "names a private build script; describe what it does instead",
+      "example": "run pack-all.ps1"
+    },
+    {
+      "id": "wider-ecosystem",
+      "pattern": "\\bsibling repos?\\b|\\bprivate siblings?\\b|\\bestates?\\b",
+      "say": "implies a wider private ecosystem; name the public artefact, or say \"a downstream consumer\"",
+      "example": "registered on the estate's copy registry"
+    },
+    {
+      "id": "workspace-path",
+      "pattern": "\\bFuaran/Fuaran-[A-Za-z]",
+      "say": "spells a path inside a private workspace; a public file addresses a checkout by its own name",
+      "example": "cd Fuaran/Fuaran-Core"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The suite under Fable: the shared cases over the port, the binding and the law kit, which this project reaches by
+       project reference, so Fable compiles the libraries' own sources under this project's properties (and the
+       binding's Core package from the sources it ships under fable/). `pwsh ./run.ps1`'s fable stage transpiles it
+       with the repository's `fable` tool and runs Main.js under Node. Builds on .NET too, so the solution build
+       type-checks it. Never packed. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/Check.fs" />
+    <Compile Include="../Shared/ReplyTests.fs" />
+    <Compile Include="../Shared/StoreTests.fs" />
+    <Compile Include="../Shared/BoundTests.fs" />
+    <Compile Include="../Shared/Stores.fs" />
+    <Compile Include="../Shared/KitTests.fs" />
+    <Compile Include="../Shared/Suites.fs" />
+    <Compile Include="Main.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Fuaran.StreamStore/Fuaran.StreamStore.fsproj" />
+    <ProjectReference Include="../../../src/Fuaran.StreamStore.Bound/Fuaran.StreamStore.Bound.fsproj" />
+    <ProjectReference Include="../../../src/Fuaran.StreamStore.Testing/Fuaran.StreamStore.Testing.fsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+    <!-- The runner's exit code. -->
+    <PackageReference Include="Fable.Core" />
+  </ItemGroup>
+</Project>
