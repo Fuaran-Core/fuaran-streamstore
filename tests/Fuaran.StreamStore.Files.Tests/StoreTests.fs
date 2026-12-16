@@ -107,17 +107,14 @@ let cases: Case list = [
                 equal expect "the head" (Ok h) (now (s.Head name))
                 equal expect "the rows" (Ok first) (readAll store name)
             else
-                // The store cannot say: what it reads now is what the file holds, the batch whole or not at all.
+                // The store cannot say: what it answers now is what the file holds, the batch whole or not at all. The
+                // head is asked first, before a read could refresh what the hold knows.
                 let landed = (bytesOf dir name).Length > before.Length + 1
+                let head = now (s.Head name)
                 let read = readAll store name
 
                 expect (sprintf "the rows are the file's: %A" read) (read = Ok first || read = Ok(first @ batch))
-
-                equal
-                    expect
-                    "the head is the file's"
-                    (Ok(if read = Ok first then h else headAfter h batch))
-                    (now (s.Head name))
+                equal expect "the head is the file's" (Ok(if read = Ok first then h else headAfter h batch)) head
 
                 expect "the cut-short write is a torn tail or the whole batch" (landed || read = Ok first)
 
