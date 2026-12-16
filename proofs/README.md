@@ -40,11 +40,24 @@ production; the Fable oracle directory above may not.
 Text of every kind, a stream's name, a key, a hash, a body, is one type with equality and nothing else, so no theorem
 can depend on what a text says; the order the names are answered in is a parameter of `names` alone. Places and feed
 positions are unbounded integers. Each map of the memory store is a list in the model, kept in the order the store
-would walk it; an invariant on reachable states (`wf`: the feed's positions strictly ascend, each within the counter)
-carries what the reads rely on. An act's next state is the model's answer on success and the same state on a refusal,
-as the memory store's single lock takes it, and `run` takes a sequence of acts one at a time, so the theorems that
-speak of any sequence of acts (a stored row never changes, a key keeps its first receipt, no position is reused, the
-feed never serves behind itself) are stated over that.
+would walk it. An invariant of reachable states, `inv`, holds of the empty state and is kept by every act, and carries
+what the reads rely on: the feed's positions strictly ascend, each within the counter (`wf`, its feed half); a
+stream's rows sit at strictly ascending places, none above its head, with one recorded position per row; and the feed
+and the lanes agree both ways, a slot (position, stream, place) being in the feed exactly when that stream records that
+position for that place, so every slot stands on a row its stream holds and every held row has exactly one slot. An
+act's next state is the model's answer on success and the same state on a refusal, as the memory store's single lock
+takes it, and `run` takes a sequence of acts one at a time, so the theorems that speak of any sequence of acts (a
+stored row never changes, a key keeps its first receipt, no position is reused, the feed never serves behind itself)
+are stated over that.
+
+The feed's two theorems are about the entries a read serves, the position, the stream and the whole row, not only
+about the feed's slots. `feed_never_behind`: once a read has served an entry at a position, every entry a later read
+serves at or behind it, after any acts, was in the feed already as that same entry; a row appended later, at a place a
+compaction or a retire emptied included, is served only after it. `feed_read_complete`, `feed_read_prefix`,
+`feed_read_no_gap` and `held_row_served`: a read loses nothing, so a reader that pages on from the last position it was
+served misses no row the store still holds. Slot-level facts alone would not say this: a retire or a compaction that
+left its slots in the feed still satisfies `positions_never_reused`, and is refused by `inv_retire` and
+`inv_compact`.
 
 What the model does NOT model is in the ladder's `assumed` rows: a hold and a restart, which the memory store does not
 claim; concurrency, beyond each act being whole; and integer width.

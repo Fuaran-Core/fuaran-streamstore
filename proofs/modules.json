@@ -29,11 +29,11 @@
       "kind": "extracted",
       "opens": [],
       "budgetSeconds": 20,
-      "measuredSeconds": 6,
-      "fastestSeconds": 5,
+      "measuredSeconds": 9,
+      "fastestSeconds": 9,
       "fastestPhase": "fuaran-core#872",
       "phase": "fuaran-core#872",
-      "note": "The memory store's pure model: lanes by stream, the feed by position and the position counter, each map a list; the base acts, keyed append, checkpoints with compaction, the feed and retire; acts one at a time (step, run) and the invariant on reachable states (wf). List and lane lemmas by structural induction, the sequence theorems by induction on the acts; fuel 1 throughout, fuel 2 where an append's fold or the misplaced row unfolds twice."
+      "note": "The memory store's pure model: lanes by stream, the feed by position and the position counter, each map a list; the base acts, keyed append, checkpoints with compaction, the feed and retire; acts one at a time (step, run) and the invariant of reachable states (inv, with its feed half wf), which ties the feed to the lanes both ways. List and lane lemmas by structural induction, the invariant and the sequence theorems by induction on the acts; fuel 1 throughout, fuel 2 where an append's fold or the misplaced row unfolds twice."
     }
   ]
 }

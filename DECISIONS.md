@@ -463,11 +463,16 @@ the kit; so a law the model could not meet would be a defect of the law or of th
 **What is proved, and what is not.** The claims ladder, `proofs.json`, says it row by row. The model proves the six
 clauses of the reference (an append at the head lands every row in order; one at another head writes nothing and names
 the head held; a stored row never changes until a compaction or a retire removes it, over any sequence of acts; a key
-stores once and answers its first receipt again; a compaction keeps the head and the keys; the feed never serves a row
-behind a position it has served), and beside them that an act touches no other stream, that a refusal leaves the whole
-state equal, that a keyed append of no rows leaves its key fresh, that a key outlives a compaction and leaves with a
-retire, and that no feed position is given to a second row. That the shipped memory store is the model is tested, by a
-differential over generated sequences of acts on .NET and under Fable, never proved.
+stores once and answers its first receipt again; a compaction keeps the head and the keys; the feed never serves an
+entry behind one it has served, every entry a later read serves at or behind that position being the same entry, the
+same stream and the same whole row, already in the feed), and beside them that a read loses nothing (an entry the feed
+holds after a position is served by a long enough read, and a reader paging on from the last position it was served
+misses no row still held), that an act touches no other stream, that a refusal leaves the whole state equal, that a
+keyed append of no rows leaves its key fresh, that a key outlives a compaction and leaves with a retire, and that no
+feed position is given to a second slot. The feed's theorems rest on one invariant of every reachable state, which ties
+the feed to the streams both ways: a slot is in the feed exactly when its stream records that position for that place
+and holds a row there, and every held row has exactly one slot. That the shipped memory store is the model is tested,
+by a differential over generated sequences of acts on .NET and under Fable, never proved.
 
 **What the model leaves out.** Text is opaque: a stream's name, a key, a hash and a body are one type with equality and
 nothing else, and the order names are answered in is a parameter of one read. Places and positions are unbounded

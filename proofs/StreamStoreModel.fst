@@ -36,8 +36,8 @@
 /// appended, found by place with the first match; the feed is a list of slots in the order positions were given out;
 /// checkpoints are a list kept in place order; keys are a list found by key; the lanes are a list found by stream,
 /// an update removing the stream first. A map's `add` of a key above every key it holds is a `snoc` here; on a
-/// reachable state that is every add the store makes (`wf` holds what the feed relies on), and the differential
-/// holds the rest.
+/// reachable state that is every add the store makes (`inv` holds what the feed and the lanes rely on), and the
+/// differential holds the rest.
 ///
 /// # Acts, one at a time
 ///
@@ -51,7 +51,14 @@
 ///
 ///   * `append_at_head_lands`, `append_elsewhere_refused`, `stored_row_never_changes`, `keyed_stores_once` with
 ///     `keyed_answers_first_receipt`, `compaction_keeps_head_and_keys` and `feed_never_behind`: the six clauses of
-///     the reference claim.
+///     the reference claim. The sixth is about the ENTRIES a read serves, the position, the stream and the whole
+///     row, not only about the feed's slots.
+///   * `inv` with `inv_empty`, `inv_step` and `inv_run`: the invariant of every reachable state, which ties the feed
+///     to the lanes both ways; `inv_spec` and `held_row_in_feed` read it as rows.
+///   * `feed_read_complete`, `feed_read_prefix` and `feed_read_no_gap`: a read loses nothing. An entry the feed holds
+///     after a position is served by a long enough read, a shorter read is a prefix of a longer one, and a read that
+///     serves an entry serves every entry the feed holds before it, so a reader that pages on from the last position
+///     it was served misses no row the store still holds.
 ///   * `act_keeps_others`, `retire_empties_stream`, `refusal_keeps_state`, `misplaced_refused`,
 ///     `keyed_empty_leaves_key_fresh`, `key_outlives_compaction`, `key_leaves_with_retire` and
 ///     `positions_never_reused`: what else an act keeps and what it removes.
@@ -600,13 +607,84 @@ let rec entries_ascending (#t: eqtype) (lo hi: int) (es: list (entry t)) : Tot b
   | [] -> true
   | e :: rest -> lo < e.e_pos && e.e_pos <= hi && entries_ascending e.e_pos hi rest
 
-/// The invariant of every reachable state: the counter is not negative, and the feed's positions strictly ascend,
-/// each between 1 and the counter.
+/// The feed's half of the invariant `inv` below, which positions alone need: the counter is not negative, and the
+/// feed's positions strictly ascend, each between 1 and the counter.
 [@@ noextract_to "FSharp"]
 let wf (#t: eqtype) (m: memory t) : bool = m.m_last >= 0 && ascending 0 m.m_last m.m_feed
 
 [@@ noextract_to "FSharp"]
 let imax (a b: int) : int = if a >= b then a else b
+
+/// The rows' places strictly ascend, each above `lo` and at most `hi`.
+[@@ noextract_to "FSharp"]
+let rec rows_in (#t: eqtype) (lo hi: int) (rows: list (row t)) : Tot bool (decreases rows) =
+  match rows with
+  | [] -> true
+  | r :: rest -> lo < r.r_seq && r.r_seq <= hi && rows_in r.r_seq hi rest
+
+/// A lane's positions in step with its rows: the i-th position is recorded for the i-th row's place.
+[@@ noextract_to "FSharp"]
+let rec paired (#t: eqtype) (rows: list (row t)) (ps: list (pair int int)) : Tot bool (decreases rows) =
+  match rows with
+  | [] -> Nil? ps
+  | r :: rest -> (match ps with | Pair n _ :: qs -> r.r_seq = n && paired rest qs | [] -> false)
+
+/// A lane as every reachable state holds it: its head is not negative, its rows sit at strictly ascending places
+/// none above the head, and it records one position per row, in step with them.
+[@@ noextract_to "FSharp"]
+let lane_ok (#t: eqtype) (l: lane t) : bool =
+  l.l_head.h_seq >= 0 && rows_in 0 l.l_head.h_seq l.l_rows && paired l.l_rows l.l_positions
+
+/// The slot of the feed an entry stands on.
+[@@ noextract_to "FSharp"]
+let slot_of (#t: eqtype) (e: entry t) : slot t = { f_pos = e.e_pos; f_stream = e.e_stream; f_seq = e.e_row.r_seq }
+
+/// The feed holds an entry: its slot is in the feed, and its stream holds its whole row at that place.
+[@@ noextract_to "FSharp"]
+let in_feed (#t: eqtype) (blank: t) (m: memory t) (e: entry t) : bool =
+  mem (slot_of e) m.m_feed && row_at blank m e.e_stream e.e_row.r_seq = OSome e.e_row
+
+/// The invariant of every reachable state (`inv_empty`, `inv_step`, `inv_run`): `wf`; every lane is `lane_ok`; and
+/// the feed and the lanes agree both ways, a slot `(p, s, n)` being in the feed exactly when stream `s` records
+/// position `p` for place `n`. `inv_spec` reads it as rows: such a slot stands on a row the stream holds, every row a
+/// stream holds has a slot, and no row has two.
+[@@ noextract_to "FSharp"]
+let inv (#t: eqtype) (blank: t) (m: memory t) : prop =
+  wf m /\
+  (forall (s: t). {:pattern (lane_of blank m s)} lane_ok (lane_of blank m s)) /\
+  (forall (x: slot t). {:pattern (mem x m.m_feed)}
+     mem x m.m_feed ==> mem (Pair x.f_seq x.f_pos) (lane_of blank m x.f_stream).l_positions) /\
+  (forall (s: t) (n p: int). {:pattern (mem (Pair n p) (lane_of blank m s).l_positions)}
+     mem (Pair n p) (lane_of blank m s).l_positions ==> mem ({ f_pos = p; f_stream = s; f_seq = n }) m.m_feed)
+
+/// `xs` is a prefix of `ys`.
+[@@ noextract_to "FSharp"]
+let rec is_prefix (#a: eqtype) (xs ys: list a) : Tot bool (decreases xs) =
+  match xs with
+  | [] -> true
+  | x :: xr -> (match ys with | y :: yr -> x = y && is_prefix xr yr | [] -> false)
+
+/// The place a position stands for, among the positions at or below `k`.
+[@@ noextract_to "FSharp"]
+let rec upto_place (k: int) (ps: list (pair int int)) (p: int)
+  : Pure int (requires mem p (positions_upto k ps)) (ensures fun n -> n <= k /\ mem (Pair n p) ps) (decreases ps) =
+  match ps with
+  | Pair n0 p0 :: rest -> if n0 <= k && p0 = p then n0 else upto_place k rest p
+
+/// The place a position stands for.
+[@@ noextract_to "FSharp"]
+let rec all_place (ps: list (pair int int)) (p: int)
+  : Pure int (requires mem p (all_positions ps)) (ensures fun n -> mem (Pair n p) ps) (decreases ps) =
+  match ps with
+  | Pair n0 p0 :: rest -> if p0 = p then n0 else all_place rest p
+
+/// The position recorded for the row at place `n`.
+[@@ noextract_to "FSharp"]
+let rec pos_of (#t: eqtype) (rows: list (row t)) (ps: list (pair int int)) (n: int)
+  : Pure int (requires paired rows ps /\ OSome? (find_row n rows)) (ensures fun p -> mem (Pair n p) ps)
+    (decreases rows) =
+  match rows with
+  | r :: rest -> (match ps with | Pair _ p0 :: qs -> if r.r_seq = n then p0 else pos_of rest qs n)
 
 (* ───────────────────────────────────────────────────────────────────
    Lemmas over lists and lanes.
@@ -1084,11 +1162,12 @@ let rec drop_ascending (#t: eqtype) (lo hi: int) (gone: list int) (xs: list (slo
     drop_ascending x.f_pos hi gone rest;
     if mem x.f_pos gone then ascending_lower x.f_pos lo hi (drop_positions gone rest)
 
-let rec mem_drop (#t: eqtype) (gone: list int) (xs: list (slot t)) (x: slot t)
-  : Lemma (requires mem x (drop_positions gone xs)) (ensures mem x xs) (decreases xs) =
+/// A slot is in the feed after a drop exactly when it was in it before and its position is not dropped.
+let rec drop_mem (#t: eqtype) (gone: list int) (xs: list (slot t)) (x: slot t)
+  : Lemma (ensures mem x (drop_positions gone xs) = (mem x xs && not (mem x.f_pos gone))) (decreases xs) =
   match xs with
   | [] -> ()
-  | y :: rest -> if y = x then () else mem_drop gone rest x
+  | _ :: rest -> drop_mem gone rest x
 
 /// The feed and the counter after one act: an append (keyed or not) extends the feed by one slot per row it lands and
 /// raises the counter by as many; a compaction or a retire removes slots and keeps the counter; a save, a duplicate
@@ -1143,7 +1222,7 @@ let step_fresh_positions (#t: eqtype) (blank: t) (m: memory t) (a: act t) (x: sl
         (fun _ ->
           FStar.Classical.exists_elim (x.f_pos > m.m_last)
             #(list int) #(fun gone -> m'.m_feed == drop_positions gone m.m_feed /\ m'.m_last == m.m_last) ()
-            (fun gone -> mem_drop gone m.m_feed x)))
+            (fun gone -> drop_mem gone m.m_feed x)))
     (fun _ ->
       FStar.Classical.exists_elim (x.f_pos > m.m_last)
         #t #(fun s -> exists (rows: list (row t)).
@@ -1158,10 +1237,10 @@ let step_fresh_positions (#t: eqtype) (blank: t) (m: memory t) (a: act t) (x: sl
               new_slots_ascending s m.m_last rows;
               ascending_mem m.m_last (m.m_last + length rows) (new_slots s m.m_last rows) x)))
 
-/// The invariant holds of the empty state.
+/// `wf` holds of the empty state.
 let wf_empty (#t: eqtype) (u: unit) : Lemma (ensures wf #t (empty u)) = ()
 
-/// The invariant is kept by every act.
+/// `wf` is kept by every act.
 let wf_step (#t: eqtype) (blank: t) (m: memory t) (a: act t)
   : Lemma (requires wf m) (ensures wf (step blank m a)) =
   let m' = step blank m a in
@@ -1195,15 +1274,15 @@ let wf_step (#t: eqtype) (blank: t) (m: memory t) (a: act t)
               new_slots_ascending s m.m_last rows;
               ascending_append 0 m.m_last (m.m_last + length rows) m.m_feed (new_slots s m.m_last rows))))
 
-/// The invariant holds of every state a sequence of acts reaches from one where it holds: of every reachable state.
+/// `wf` holds of every state a sequence of acts reaches from one where it holds.
 let rec wf_run (#t: eqtype) (blank: t) (m: memory t) (acts: list (act t))
   : Lemma (requires wf m) (ensures wf (run blank m acts)) (decreases acts) =
   match acts with
   | [] -> ()
   | a :: rest -> wf_step blank m a; wf_run blank (step blank m a) rest
 
-/// Positions are never reused, over any sequence of acts, compactions and retires included: on a reachable state, a
-/// slot of any later feed whose position is at or below the counter as it stood is a slot the feed already held. A
+/// Positions are never reused, over any sequence of acts, compactions and retires included: on a state where `wf`
+/// holds, a slot of any later feed whose position is at or below the counter as it stood is a slot the feed already held. A
 /// new row always takes a position after every position ever given out; and within one reachable state no two slots
 /// share a position (`wf`: they strictly ascend).
 let rec positions_never_reused (#t: eqtype) (blank: t) (m: memory t) (acts: list (act t)) (x: slot t)
@@ -1233,8 +1312,8 @@ let rec entries_ascending_mem (#t: eqtype) (lo hi: int) (es: list (entry t)) (e:
   | [] -> ()
   | y :: rest -> if y = e then () else entries_ascending_mem y.e_pos hi rest e
 
-/// What a pass through the feed serves: entries at strictly ascending positions after `after`, at most `left` of
-/// them, each the row of a slot the pass crossed.
+/// What a pass through the feed serves: entries at strictly ascending positions after `after`, and at most `left` of
+/// them (`serve_entry_held`: each the whole row of a slot the pass crossed).
 let rec serve_spec (#t: eqtype) (blank: t) (m: memory t) (lo hi: int) (slots: list (slot t)) (after left: int)
   : Lemma
     (requires ascending lo hi slots)
@@ -1259,24 +1338,6 @@ let rec find_row_place (#t: eqtype) (n: int) (rows: list (row t)) (r: row t)
   | [] -> ()
   | y :: rest -> if y.r_seq = n then () else find_row_place n rest r
 
-/// Every entry a pass serves is the row of a slot of the feed, at that slot's position.
-let rec serve_from_feed (#t: eqtype) (blank: t) (m: memory t) (slots: list (slot t)) (after left: int) (e: entry t)
-  : Lemma
-    (requires mem e (serve blank m slots after left))
-    (ensures mem ({ f_pos = e.e_pos; f_stream = e.e_stream; f_seq = e.e_row.r_seq }) slots)
-    (decreases slots) =
-  match slots with
-  | [] -> ()
-  | x :: rest ->
-    if left <= 0 then ()
-    else if x.f_pos <= after then serve_from_feed blank m rest after left e
-    else
-      match find_row x.f_seq (lane_of blank m x.f_stream).l_rows with
-      | OSome r ->
-        if ({ e_pos = x.f_pos; e_stream = x.f_stream; e_row = r }) = e then find_row_place x.f_seq (lane_of blank m x.f_stream).l_rows r
-        else serve_from_feed blank m rest after (left - 1) e
-      | ONone -> serve_from_feed blank m rest after left e
-
 /// On a reachable state a feed read answers entries at strictly ascending positions, each after `after` and at most
 /// the counter, and at most `count` of them.
 let feed_read_ascends (#t: eqtype) (blank: t) (m: memory t) (after count: int)
@@ -1290,15 +1351,563 @@ let feed_read_ascends (#t: eqtype) (blank: t) (m: memory t) (after count: int)
     entries_ascending_lower (imax 0 after) after m.m_last (serve blank m m.m_feed after count)
   end
 
-/// Clause 6. The feed never serves a row behind a position already served: on a reachable state, take any entry a
-/// feed read served; after any sequence of acts every slot of the feed is a slot the feed already held then, or lies
-/// at a position after the served entry's. So a later read, which serves only slots of the feed, serves no new row at
-/// or behind it.
-let feed_never_behind (#t: eqtype) (blank: t) (m: memory t) (after count: int) (e: entry t)
-  (acts: list (act t)) (x: slot t)
+(* ───────────────────────────────────────────────────────────────────
+   The invariant of reachable states: the feed and the lanes agree.
+   ─────────────────────────────────────────────────────────────────── *)
+
+let rows_in_lower (#t: eqtype) (lo lo' hi: int) (xs: list (row t))
+  : Lemma (requires lo' <= lo /\ rows_in lo hi xs) (ensures rows_in lo' hi xs) =
+  match xs with
+  | [] -> ()
+  | _ :: _ -> ()
+
+let rec rows_in_append (#t: eqtype) (lo mid hi: int) (xs ys: list (row t))
+  : Lemma (requires lo <= mid /\ rows_in lo mid xs /\ rows_in mid hi ys /\ mid <= hi)
+    (ensures rows_in lo hi (append xs ys)) (decreases xs) =
+  match xs with
+  | [] -> rows_in_lower mid lo hi ys
+  | x :: rest -> rows_in_append x.r_seq mid hi rest ys
+
+let rec rows_in_above (#t: eqtype) (lo hi k: int) (xs: list (row t))
+  : Lemma (requires rows_in lo hi xs) (ensures rows_in lo hi (rows_above k xs)) (decreases xs) =
+  match xs with
+  | [] -> ()
+  | x :: rest ->
+    rows_in_above x.r_seq hi k rest;
+    if x.r_seq > k then () else rows_in_lower x.r_seq lo hi (rows_above k rest)
+
+let rec rows_in_find (#t: eqtype) (lo hi n: int) (rows: list (row t))
+  : Lemma (requires rows_in lo hi rows /\ OSome? (find_row n rows)) (ensures lo < n /\ n <= hi) (decreases rows) =
+  match rows with
+  | [] -> ()
+  | r :: rest -> if r.r_seq = n then () else rows_in_find r.r_seq hi n rest
+
+let rec paired_append (#t: eqtype) (r1 r2: list (row t)) (p1 p2: list (pair int int))
+  : Lemma (requires paired r1 p1 /\ paired r2 p2) (ensures paired (append r1 r2) (append p1 p2)) (decreases r1) =
+  match r1 with
+  | [] -> ()
+  | _ :: rest -> (match p1 with | _ :: qs -> paired_append rest r2 qs p2 | [] -> ())
+
+let rec paired_new (#t: eqtype) (last: int) (rows: list (row t))
+  : Lemma (ensures paired rows (new_positions last rows)) (decreases rows) =
+  match rows with
+  | [] -> ()
+  | _ :: rest -> paired_new (last + 1) rest
+
+let rec paired_above (#t: eqtype) (k: int) (rows: list (row t)) (ps: list (pair int int))
+  : Lemma (requires paired rows ps) (ensures paired (rows_above k rows) (positions_above k ps)) (decreases rows) =
+  match rows with
+  | [] -> ()
+  | _ :: rest -> (match ps with | _ :: qs -> paired_above k rest qs | [] -> ())
+
+/// A position recorded for a place stands on a row at that place.
+let rec paired_find (#t: eqtype) (rows: list (row t)) (ps: list (pair int int)) (n p: int)
+  : Lemma (requires paired rows ps /\ mem (Pair n p) ps) (ensures OSome? (find_row n rows)) (decreases rows) =
+  match rows with
+  | [] -> ()
+  | r :: rest -> (match ps with | _ :: qs -> if r.r_seq = n then () else paired_find rest qs n p | [] -> ())
+
+/// Rows at distinct places record one position each.
+let rec paired_unique (#t: eqtype) (lo hi: int) (rows: list (row t)) (ps: list (pair int int)) (n p q: int)
+  : Lemma (requires rows_in lo hi rows /\ paired rows ps /\ mem (Pair n p) ps /\ mem (Pair n q) ps) (ensures p == q)
+    (decreases rows) =
+  match rows with
+  | [] -> ()
+  | r :: rest ->
+    (match ps with
+     | Pair n0 _ :: qs ->
+       if n0 = n then begin
+         (if mem (Pair n p) qs then (paired_find rest qs n p; rows_in_find r.r_seq hi n rest));
+         (if mem (Pair n q) qs then (paired_find rest qs n q; rows_in_find r.r_seq hi n rest))
+       end
+       else paired_unique r.r_seq hi rest qs n p q
+     | [] -> ())
+
+/// Rows an append accepts sit at the places after the head, and the head after them is the last one's.
+let rec placed_rows (#t: eqtype) (h: head t) (rows: list (row t))
+  : Lemma (requires misplaced (h.h_seq + 1) rows == ONone)
+    (ensures rows_in h.h_seq (h.h_seq + length rows) rows /\ (last_head h rows).h_seq == h.h_seq + length rows)
+    (decreases rows) =
+  match rows with
+  | [] -> ()
+  | r :: rest -> placed_rows (head_of_row r) rest
+
+let rec new_slots_mem (#t: eqtype) (s: t) (last: int) (rows: list (row t)) (x: slot t)
+  : Lemma (requires mem x (new_slots s last rows))
+    (ensures x.f_stream == s /\ mem (Pair x.f_seq x.f_pos) (new_positions last rows)) (decreases rows) =
+  match rows with
+  | [] -> ()
+  | r :: rest ->
+    if x.f_pos = last + 1 && x.f_stream = s && x.f_seq = r.r_seq then () else new_slots_mem s (last + 1) rest x
+
+let rec new_positions_mem (#t: eqtype) (s: t) (last: int) (rows: list (row t)) (n p: int)
+  : Lemma (requires mem (Pair n p) (new_positions last rows))
+    (ensures mem ({ f_pos = p; f_stream = s; f_seq = n }) (new_slots s last rows)) (decreases rows) =
+  match rows with
+  | [] -> ()
+  | r :: rest -> if n = r.r_seq && p = last + 1 then () else new_positions_mem s (last + 1) rest n p
+
+let rec positions_split (k n p: int) (ps: list (pair int int))
+  : Lemma (requires mem (Pair n p) ps)
+    (ensures (n <= k ==> mem p (positions_upto k ps)) /\ (n > k ==> mem (Pair n p) (positions_above k ps)))
+    (decreases ps) =
+  match ps with
+  | [] -> ()
+  | Pair n0 p0 :: rest -> if n0 = n && p0 = p then () else positions_split k n p rest
+
+let rec positions_above_mem (k n p: int) (ps: list (pair int int))
+  : Lemma (requires mem (Pair n p) (positions_above k ps)) (ensures mem (Pair n p) ps /\ n > k) (decreases ps) =
+  match ps with
+  | [] -> ()
+  | Pair n0 p0 :: rest -> if n0 > k && n0 = n && p0 = p then () else positions_above_mem k n p rest
+
+let rec all_positions_mem (n p: int) (ps: list (pair int int))
+  : Lemma (requires mem (Pair n p) ps) (ensures mem p (all_positions ps)) (decreases ps) =
+  match ps with
+  | [] -> ()
+  | _ :: rest -> if mem (Pair n p) rest then all_positions_mem n p rest
+
+/// No two slots of an ascending feed share a position.
+let rec ascending_unique (#t: eqtype) (lo hi: int) (xs: list (slot t)) (x y: slot t)
+  : Lemma (requires ascending lo hi xs /\ mem x xs /\ mem y xs /\ x.f_pos = y.f_pos) (ensures x == y) (decreases xs) =
+  match xs with
+  | [] -> ()
+  | z :: rest ->
+    if z = x then (if z = y then () else ascending_mem z.f_pos hi rest y)
+    else if z = y then ascending_mem z.f_pos hi rest x
+    else ascending_unique z.f_pos hi rest x y
+
+let lane_of_put (#t: eqtype) (blank: t) (m m': memory t) (s: t) (l: lane t)
+  : Lemma (requires m'.m_lanes == put_lane s l m.m_lanes)
+    (ensures forall (x: t). {:pattern (lane_of blank m' x)}
+               lane_of blank m' x == (if x = s then l else lane_of blank m x)) =
+  let aux (x: t) : Lemma (lane_of blank m' x == (if x = s then l else lane_of blank m x)) =
+    find_lane_drop x s m.m_lanes
+  in
+  FStar.Classical.forall_intro aux
+
+let lane_of_dropped (#t: eqtype) (blank: t) (m m': memory t) (s: t)
+  : Lemma (requires m'.m_lanes == drop_lane s m.m_lanes)
+    (ensures forall (x: t). {:pattern (lane_of blank m' x)}
+               lane_of blank m' x == (if x = s then empty_lane blank else lane_of blank m x)) =
+  let aux (x: t) : Lemma (lane_of blank m' x == (if x = s then empty_lane blank else lane_of blank m x)) =
+    find_lane_drop x s m.m_lanes
+  in
+  FStar.Classical.forall_intro aux
+
+/// The invariant holds of the empty state.
+let inv_empty (#t: eqtype) (blank: t) : Lemma (ensures inv blank (empty #t ())) = ()
+
+/// A lane replaced by one with the same head, rows and positions (its keys or checkpoints changed) keeps the
+/// invariant.
+let inv_reshape (#t: eqtype) (blank: t) (m: memory t) (s: t) (l': lane t)
   : Lemma
-    (requires wf m /\ mem e (feed_read blank m after count) /\ mem x (run blank m acts).m_feed)
-    (ensures mem x m.m_feed \/ x.f_pos > e.e_pos) =
+    (requires inv blank m /\ l'.l_head == (lane_of blank m s).l_head /\ l'.l_rows == (lane_of blank m s).l_rows /\
+              l'.l_positions == (lane_of blank m s).l_positions)
+    (ensures inv blank (with_lane m s l')) =
+  lane_of_put blank m (with_lane m s l') s l'
+
+/// An append keeps the invariant.
+let inv_append (#t: eqtype) (blank: t) (m: memory t) (s: t) (e: head t) (rows: list (row t))
+  : Lemma (requires inv blank m) (ensures inv blank (step blank m (AAppend s e rows))) =
+  match append_at blank m s e rows with
+  | Bad _ -> ()
+  | Good _ ->
+    match rows with
+    | [] -> ()
+    | _ ->
+      let l = lane_of blank m s in
+      assert (l.l_head == e /\ misplaced (e.h_seq + 1) rows == ONone);
+      let d = land s l m.m_feed m.m_last rows in
+      let m' = step blank m (AAppend s e rows) in
+      assert (m' == { m_lanes = put_lane s d.d_lane m.m_lanes; m_feed = d.d_feed; m_last = d.d_last });
+      land_spec s l m.m_feed m.m_last rows;
+      placed_rows l.l_head rows;
+      wf_step blank m (AAppend s e rows);
+      lane_of_put blank m m' s d.d_lane;
+      rows_in_append 0 l.l_head.h_seq (l.l_head.h_seq + length rows) l.l_rows rows;
+      paired_new m.m_last rows;
+      paired_append l.l_rows rows l.l_positions (new_positions m.m_last rows);
+      assert (lane_ok d.d_lane);
+      let fed (x: slot t)
+        : Lemma (requires mem x m'.m_feed)
+          (ensures mem (Pair x.f_seq x.f_pos) (lane_of blank m' x.f_stream).l_positions) =
+        mem_append x m.m_feed (new_slots s m.m_last rows);
+        mem_append (Pair x.f_seq x.f_pos) l.l_positions (new_positions m.m_last rows);
+        if mem x m.m_feed then () else new_slots_mem s m.m_last rows x
+      in
+      let held (x: t) (n p: int)
+        : Lemma (mem (Pair n p) (lane_of blank m' x).l_positions ==>
+                 mem ({ f_pos = p; f_stream = x; f_seq = n }) m'.m_feed) =
+        let y = { f_pos = p; f_stream = x; f_seq = n } in
+        mem_append y m.m_feed (new_slots s m.m_last rows);
+        if x = s then begin
+          mem_append (Pair n p) l.l_positions (new_positions m.m_last rows);
+          if mem (Pair n p) (new_positions m.m_last rows) then new_positions_mem s m.m_last rows n p
+        end
+      in
+      FStar.Classical.forall_intro (FStar.Classical.move_requires fed);
+      FStar.Classical.forall_intro_3 held
+
+/// A compaction keeps the invariant: the slots of the rows it removes leave the feed, and no other.
+let inv_compact (#t: eqtype) (blank: t) (m: memory t) (s: t) (k: int)
+  : Lemma (requires inv blank m) (ensures inv blank (step blank m (ACompact s k))) =
+  match compact blank m s k with
+  | Bad _ -> ()
+  | Good _ ->
+    let l = lane_of blank m s in
+    let gone = positions_upto k l.l_positions in
+    let l' =
+      { l with
+          l_rows = rows_above k l.l_rows;
+          l_positions = positions_above k l.l_positions;
+          l_cps = cps_from k l.l_cps }
+    in
+    let m' = step blank m (ACompact s k) in
+    assert (m' == { m with m_lanes = put_lane s l' m.m_lanes; m_feed = drop_positions gone m.m_feed });
+    wf_step blank m (ACompact s k);
+    lane_of_put blank m m' s l';
+    rows_in_above 0 l.l_head.h_seq k l.l_rows;
+    paired_above k l.l_rows l.l_positions;
+    assert (lane_ok l');
+    let fed (x: slot t)
+      : Lemma (requires mem x m'.m_feed)
+        (ensures mem (Pair x.f_seq x.f_pos) (lane_of blank m' x.f_stream).l_positions) =
+      drop_mem gone m.m_feed x;
+      if x.f_stream = s then positions_split k x.f_seq x.f_pos l.l_positions
+    in
+    let held (x: t) (n p: int)
+      : Lemma (mem (Pair n p) (lane_of blank m' x).l_positions ==>
+               mem ({ f_pos = p; f_stream = x; f_seq = n }) m'.m_feed) =
+      let y = { f_pos = p; f_stream = x; f_seq = n } in
+      if mem (Pair n p) (lane_of blank m' x).l_positions then begin
+        (if x = s then positions_above_mem k n p l.l_positions);
+        drop_mem gone m.m_feed y;
+        if mem p gone then begin
+          let n0 = upto_place k l.l_positions p in
+          ascending_unique 0 m.m_last m.m_feed y ({ f_pos = p; f_stream = s; f_seq = n0 })
+        end
+      end
+    in
+    FStar.Classical.forall_intro (FStar.Classical.move_requires fed);
+    FStar.Classical.forall_intro_3 held
+
+/// A retire keeps the invariant: its stream's slots leave the feed, and no other.
+let inv_retire (#t: eqtype) (blank: t) (m: memory t) (s: t)
+  : Lemma (requires inv blank m) (ensures inv blank (step blank m (ARetire s))) =
+  let l = lane_of blank m s in
+  let gone = all_positions l.l_positions in
+  let m' = step blank m (ARetire s) in
+  assert (m' == { m with m_lanes = drop_lane s m.m_lanes; m_feed = drop_positions gone m.m_feed });
+  wf_step blank m (ARetire s);
+  lane_of_dropped blank m m' s;
+  let fed (x: slot t)
+    : Lemma (requires mem x m'.m_feed)
+      (ensures mem (Pair x.f_seq x.f_pos) (lane_of blank m' x.f_stream).l_positions) =
+    drop_mem gone m.m_feed x;
+    if x.f_stream = s then all_positions_mem x.f_seq x.f_pos l.l_positions
+  in
+  let held (x: t) (n p: int)
+    : Lemma (mem (Pair n p) (lane_of blank m' x).l_positions ==>
+             mem ({ f_pos = p; f_stream = x; f_seq = n }) m'.m_feed) =
+    let y = { f_pos = p; f_stream = x; f_seq = n } in
+    if mem (Pair n p) (lane_of blank m' x).l_positions then begin
+      drop_mem gone m.m_feed y;
+      if mem p gone then begin
+        let n0 = all_place l.l_positions p in
+        ascending_unique 0 m.m_last m.m_feed y ({ f_pos = p; f_stream = s; f_seq = n0 })
+      end
+    end
+  in
+  FStar.Classical.forall_intro (FStar.Classical.move_requires fed);
+  FStar.Classical.forall_intro_3 held
+
+/// Every act keeps the invariant.
+let inv_step (#t: eqtype) (blank: t) (m: memory t) (a: act t)
+  : Lemma (requires inv blank m) (ensures inv blank (step blank m a)) =
+  match a with
+  | AAppend s e rows -> inv_append blank m s e rows
+  | AKeyed s k e rows ->
+    (match find_key k (lane_of blank m s).l_keys with
+     | OSome _ -> ()
+     | ONone ->
+       match append_at blank m s e rows with
+       | Bad _ -> ()
+       | Good (Pair m1 receipt) ->
+         inv_append blank m s e rows;
+         (match rows with
+          | [] -> ()
+          | _ ->
+            let l1 = lane_of blank m1 s in
+            inv_reshape blank m1 s ({ l1 with l_keys = Pair k receipt :: l1.l_keys })))
+  | ASave s c ->
+    (match save blank m s c with
+     | Bad _ -> ()
+     | Good _ ->
+       let l = lane_of blank m s in
+       inv_reshape blank m s ({ l with l_cps = insert_cp c l.l_cps }))
+  | ACompact s k -> inv_compact blank m s k
+  | ARetire s -> inv_retire blank m s
+
+/// The invariant holds of every state a sequence of acts reaches from one where it holds: of every reachable state.
+let rec inv_run (#t: eqtype) (blank: t) (m: memory t) (acts: list (act t))
+  : Lemma (requires inv blank m) (ensures inv blank (run blank m acts)) (decreases acts) =
+  match acts with
+  | [] -> ()
+  | a :: rest -> inv_step blank m a; inv_run blank (step blank m a) rest
+
+/// The invariant read as rows: a slot `(p, s, n)` is in the feed exactly when stream `s` records position `p` for
+/// place `n`; such a slot stands on a row the stream holds at place `n`; every row a stream holds has a slot; and no
+/// row has two.
+let inv_spec (#t: eqtype) (blank: t) (m: memory t) (s: t) (n p q: int)
+  : Lemma
+    (requires inv blank m)
+    (ensures
+      (mem ({ f_pos = p; f_stream = s; f_seq = n }) m.m_feed <==> mem (Pair n p) (lane_of blank m s).l_positions) /\
+      (mem ({ f_pos = p; f_stream = s; f_seq = n }) m.m_feed ==> OSome? (row_at blank m s n)) /\
+      (OSome? (row_at blank m s n) ==> (exists (p': int). mem ({ f_pos = p'; f_stream = s; f_seq = n }) m.m_feed)) /\
+      (mem ({ f_pos = p; f_stream = s; f_seq = n }) m.m_feed /\ mem ({ f_pos = q; f_stream = s; f_seq = n }) m.m_feed
+       ==> p == q)) =
+  let l = lane_of blank m s in
+  assert (lane_ok l);
+  (if mem (Pair n p) l.l_positions then paired_find l.l_rows l.l_positions n p);
+  (if OSome? (row_at blank m s n) then begin
+     let p' = pos_of l.l_rows l.l_positions n in
+     assert (mem ({ f_pos = p'; f_stream = s; f_seq = n }) m.m_feed)
+   end);
+  (if mem (Pair n p) l.l_positions && mem (Pair n q) l.l_positions then
+     paired_unique 0 l.l_head.h_seq l.l_rows l.l_positions n p q)
+
+/// Every row a stream holds is in the feed as an entry, at the position recorded for it.
+let held_row_in_feed (#t: eqtype) (blank: t) (m: memory t) (s: t) (n: int) (r: row t)
+  : Lemma (requires inv blank m /\ row_at blank m s n == OSome r)
+    (ensures (exists (p: int). in_feed blank m ({ e_pos = p; e_stream = s; e_row = r }))) =
+  let l = lane_of blank m s in
+  assert (lane_ok l);
+  let p = pos_of l.l_rows l.l_positions n in
+  find_row_place n l.l_rows r;
+  assert (in_feed blank m ({ e_pos = p; e_stream = s; e_row = r }))
+
+(* ───────────────────────────────────────────────────────────────────
+   Clause 6: what a feed read serves.
+   ─────────────────────────────────────────────────────────────────── *)
+
+/// A slot the feed holds before and after an act stands on the same row: an act changes no row it keeps, and a slot
+/// whose row it removes leaves the feed with it.
+let slot_row_step (#t: eqtype) (blank: t) (m: memory t) (a: act t) (x: slot t)
+  : Lemma (requires inv blank m /\ mem x m.m_feed /\ mem x (step blank m a).m_feed)
+    (ensures row_at blank (step blank m a) x.f_stream x.f_seq == row_at blank m x.f_stream x.f_seq) =
+  let n = x.f_seq in
+  let l0 = lane_of blank m x.f_stream in
+  assert (lane_ok l0);
+  paired_find l0.l_rows l0.l_positions n x.f_pos;
+  let m' = step blank m a in
+  match a with
+  | AAppend s e rows ->
+    (match append_at blank m s e rows with
+     | Bad _ -> ()
+     | Good _ ->
+       (match rows with
+        | [] -> ()
+        | _ ->
+          let l = lane_of blank m s in
+          let d = land s l m.m_feed m.m_last rows in
+          assert (m' == { m_lanes = put_lane s d.d_lane m.m_lanes; m_feed = d.d_feed; m_last = d.d_last });
+          land_spec s l m.m_feed m.m_last rows;
+          lane_of_put blank m m' s d.d_lane;
+          find_row_append n l.l_rows rows))
+  | AKeyed s k e rows ->
+    (match find_key k (lane_of blank m s).l_keys with
+     | OSome _ -> ()
+     | ONone ->
+       match append_at blank m s e rows with
+       | Bad _ -> ()
+       | Good (Pair m1 receipt) ->
+         (match rows with
+          | [] -> ()
+          | _ ->
+            let l = lane_of blank m s in
+            let d = land s l m.m_feed m.m_last rows in
+            assert (m1 == { m_lanes = put_lane s d.d_lane m.m_lanes; m_feed = d.d_feed; m_last = d.d_last });
+            land_spec s l m.m_feed m.m_last rows;
+            lane_of_put blank m m1 s d.d_lane;
+            find_row_append n l.l_rows rows;
+            let l1 = lane_of blank m1 s in
+            lane_of_put blank m1 m' s ({ l1 with l_keys = Pair k receipt :: l1.l_keys })))
+  | ASave s c ->
+    (match save blank m s c with
+     | Bad _ -> ()
+     | Good _ ->
+       let l = lane_of blank m s in
+       lane_of_put blank m m' s ({ l with l_cps = insert_cp c l.l_cps }))
+  | ACompact s k ->
+    (match compact blank m s k with
+     | Bad _ -> ()
+     | Good _ ->
+       let l = lane_of blank m s in
+       let gone = positions_upto k l.l_positions in
+       let l' =
+         { l with
+             l_rows = rows_above k l.l_rows;
+             l_positions = positions_above k l.l_positions;
+             l_cps = cps_from k l.l_cps }
+       in
+       assert (m' == { m with m_lanes = put_lane s l' m.m_lanes; m_feed = drop_positions gone m.m_feed });
+       lane_of_put blank m m' s l';
+       drop_mem gone m.m_feed x;
+       if x.f_stream = s then begin
+         positions_split k n x.f_pos l.l_positions;
+         rows_above_find n k l.l_rows
+       end)
+  | ARetire s ->
+    let l = lane_of blank m s in
+    assert (m' == { m with m_lanes = drop_lane s m.m_lanes; m_feed = drop_positions (all_positions l.l_positions) m.m_feed });
+    lane_of_dropped blank m m' s;
+    drop_mem (all_positions l.l_positions) m.m_feed x;
+    if x.f_stream = s then all_positions_mem n x.f_pos l.l_positions
+
+/// Over any sequence of acts, a slot the feed holds at the start and at the end stands on the same row: a row is
+/// never replaced behind a position the feed has given out.
+let rec slot_row_run (#t: eqtype) (blank: t) (m: memory t) (acts: list (act t)) (x: slot t)
+  : Lemma (requires inv blank m /\ mem x m.m_feed /\ mem x (run blank m acts).m_feed)
+    (ensures row_at blank (run blank m acts) x.f_stream x.f_seq == row_at blank m x.f_stream x.f_seq)
+    (decreases acts) =
+  match acts with
+  | [] -> ()
+  | a :: rest ->
+    let m1 = step blank m a in
+    inv_step blank m a;
+    last_monotone blank m a;
+    ascending_mem 0 m.m_last m.m_feed x;
+    positions_never_reused blank m1 rest x;
+    slot_row_step blank m a x;
+    slot_row_run blank m1 rest x
+
+/// Every entry a pass serves stands on a slot of the pass, and is the whole row its stream holds at that place.
+let rec serve_entry_held (#t: eqtype) (blank: t) (m: memory t) (slots: list (slot t)) (after left: int) (e: entry t)
+  : Lemma (requires mem e (serve blank m slots after left))
+    (ensures mem (slot_of e) slots /\ row_at blank m e.e_stream e.e_row.r_seq == OSome e.e_row) (decreases slots) =
+  match slots with
+  | [] -> ()
+  | x :: rest ->
+    if left <= 0 then ()
+    else if x.f_pos <= after then serve_entry_held blank m rest after left e
+    else
+      match find_row x.f_seq (lane_of blank m x.f_stream).l_rows with
+      | OSome r ->
+        if ({ e_pos = x.f_pos; e_stream = x.f_stream; e_row = r }) = e then
+          find_row_place x.f_seq (lane_of blank m x.f_stream).l_rows r
+        else serve_entry_held blank m rest after (left - 1) e
+      | ONone -> serve_entry_held blank m rest after left e
+
+/// Clause 6. The feed never serves a row behind a position already served: on a reachable state, take any entry a
+/// read served; after any sequence of acts, an entry any later read serves at that position or behind it was in the
+/// feed already then, as the same entry: the same position, the same stream and the same whole row. A row appended
+/// later, even at a place a compaction or a retire emptied, is served only after it.
+let feed_never_behind (#t: eqtype) (blank: t) (m: memory t) (after count: int) (e: entry t)
+  (acts: list (act t)) (after' count': int) (e': entry t)
+  : Lemma
+    (requires inv blank m /\ mem e (feed_read blank m after count) /\
+              mem e' (feed_read blank (run blank m acts) after' count') /\ e'.e_pos <= e.e_pos)
+    (ensures in_feed blank m e') =
+  let m' = run blank m acts in
+  inv_run blank m acts;
   feed_read_ascends blank m after count;
   entries_ascending_mem after m.m_last (feed_read blank m after count) e;
-  if x.f_pos <= m.m_last then positions_never_reused blank m acts x
+  serve_entry_held blank m' m'.m_feed after' count' e';
+  positions_never_reused blank m acts (slot_of e');
+  slot_row_run blank m acts (slot_of e')
+
+let rec serve_complete (#t: eqtype) (blank: t) (m: memory t) (lo hi: int) (slots: list (slot t)) (after left: int)
+  (e: entry t)
+  : Lemma
+    (requires ascending lo hi slots /\ mem (slot_of e) slots /\
+              row_at blank m e.e_stream e.e_row.r_seq == OSome e.e_row /\ e.e_pos > after /\
+              left >= e.e_pos - imax lo after)
+    (ensures mem e (serve blank m slots after left)) (decreases slots) =
+  match slots with
+  | [] -> ()
+  | y :: rest ->
+    ascending_mem lo hi slots (slot_of e);
+    if y = slot_of e then ()
+    else begin
+      ascending_mem y.f_pos hi rest (slot_of e);
+      if y.f_pos <= after then serve_complete blank m y.f_pos hi rest after left e
+      else
+        match find_row y.f_seq (lane_of blank m y.f_stream).l_rows with
+        | OSome _ -> serve_complete blank m y.f_pos hi rest after (left - 1) e
+        | ONone -> serve_complete blank m y.f_pos hi rest after left e
+    end
+
+let rec serve_prefix (#t: eqtype) (blank: t) (m: memory t) (slots: list (slot t)) (after l1 l2: int)
+  : Lemma (requires l1 <= l2)
+    (ensures is_prefix (serve blank m slots after l1) (serve blank m slots after l2)) (decreases slots) =
+  match slots with
+  | [] -> ()
+  | y :: rest ->
+    if l1 <= 0 then ()
+    else if y.f_pos <= after then serve_prefix blank m rest after l1 l2
+    else
+      match find_row y.f_seq (lane_of blank m y.f_stream).l_rows with
+      | OSome _ -> serve_prefix blank m rest after (l1 - 1) (l2 - 1)
+      | ONone -> serve_prefix blank m rest after l1 l2
+
+let rec serve_no_gap (#t: eqtype) (blank: t) (m: memory t) (lo hi: int) (slots: list (slot t)) (after left: int)
+  (e e2: entry t)
+  : Lemma
+    (requires ascending lo hi slots /\ mem (slot_of e) slots /\
+              row_at blank m e.e_stream e.e_row.r_seq == OSome e.e_row /\ e.e_pos > after /\
+              mem e2 (serve blank m slots after left) /\ e.e_pos <= e2.e_pos)
+    (ensures mem e (serve blank m slots after left)) (decreases slots) =
+  match slots with
+  | [] -> ()
+  | y :: rest ->
+    if left <= 0 then ()
+    else if y = slot_of e then ()
+    else begin
+      ascending_mem y.f_pos hi rest (slot_of e);
+      if y.f_pos <= after then serve_no_gap blank m y.f_pos hi rest after left e e2
+      else
+        match find_row y.f_seq (lane_of blank m y.f_stream).l_rows with
+        | OSome _ -> serve_no_gap blank m y.f_pos hi rest after (left - 1) e e2
+        | ONone -> serve_no_gap blank m y.f_pos hi rest after left e e2
+    end
+
+/// A read loses nothing: on a reachable state, an entry the feed holds at a position after `after` is served by a
+/// read of at least as many entries as there are positions from `after` to it.
+let feed_read_complete (#t: eqtype) (blank: t) (m: memory t) (after count: int) (e: entry t)
+  : Lemma (requires wf m /\ in_feed blank m e /\ e.e_pos > after /\ count >= e.e_pos - after)
+    (ensures mem e (feed_read blank m after count)) =
+  ascending_mem 0 m.m_last m.m_feed (slot_of e);
+  serve_complete blank m 0 m.m_last m.m_feed after count e
+
+/// A shorter read is a prefix of a longer one from the same position.
+let feed_read_prefix (#t: eqtype) (blank: t) (m: memory t) (after c1 c2: int)
+  : Lemma (requires c1 <= c2) (ensures is_prefix (feed_read blank m after c1) (feed_read blank m after c2)) =
+  if c1 <= 0 || after >= m.m_last then () else serve_prefix blank m m.m_feed after c1 c2
+
+/// A page misses nothing: on a reachable state, a read that serves an entry serves every entry the feed holds between
+/// its position `after` and that entry's. So a reader that reads on from the last position it was served misses no
+/// row the store still holds (`held_row_in_feed`).
+let feed_read_no_gap (#t: eqtype) (blank: t) (m: memory t) (after count: int) (e e2: entry t)
+  : Lemma
+    (requires wf m /\ in_feed blank m e /\ e.e_pos > after /\ mem e2 (feed_read blank m after count) /\
+              e.e_pos <= e2.e_pos)
+    (ensures mem e (feed_read blank m after count)) =
+  serve_no_gap blank m 0 m.m_last m.m_feed after count e e2
+
+/// A read loses nothing, as rows: on a reachable state every row a stream holds is in the feed at one position, and a
+/// read from before that position of at least as many entries as there are positions up to it serves the row whole.
+let held_row_served (#t: eqtype) (blank: t) (m: memory t) (s: t) (n: int) (r: row t) (after count: int)
+  : Lemma (requires inv blank m /\ row_at blank m s n == OSome r)
+    (ensures (exists (p: int).
+                in_feed blank m ({ e_pos = p; e_stream = s; e_row = r }) /\
+                (p > after /\ count >= p - after ==>
+                 mem ({ e_pos = p; e_stream = s; e_row = r }) (feed_read blank m after count)))) =
+  let l = lane_of blank m s in
+  assert (lane_ok l);
+  let p = pos_of l.l_rows l.l_positions n in
+  find_row_place n l.l_rows r;
+  let e = { e_pos = p; e_stream = s; e_row = r } in
+  assert (in_feed blank m e);
+  if p > after && count >= p - after then feed_read_complete blank m after count e
